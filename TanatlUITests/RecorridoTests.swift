@@ -52,6 +52,11 @@ final class RecorridoTests: XCTestCase {
         }
     }
 
+    /// A form explains why it does not accept something. Its icon has the same identifier, so this looks for the text.
+    private func rejected(_ text: String, line: UInt = #line) {
+        _ = find(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch, 20, line: line)
+    }
+
     private var terminal: XCUIElement { app.descendants(matching: .any)["terminal"].firstMatch }
 
     /// iOS asks once whether the app may use Face ID.
@@ -200,11 +205,13 @@ final class RecorridoTests: XCTestCase {
         fill("Contraseña del escritorio", "no es", secret: true)
         shot("20-clave-del-escritorio")
         tap("Entrar")
-        XCTAssertTrue(find(app.descendants(matching: .any)["error"].firstMatch, 20).label.contains("no es correcta"))
+        rejected("no es correcta")
         app.secureTextFields["Contraseña del escritorio"].tap()
         app.secureTextFields["Contraseña del escritorio"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + lab.escritorio)
         tap("Entrar")
         connected()
+        // From here each step says something on its own.
+        continueAfterFailure = true
         find(app.alerts.firstMatch).buttons["Entendido"].tap()
         let desktop = find(app.descendants(matching: .any)["escritorio"].firstMatch)
         let middle = desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -326,10 +333,15 @@ final class RecorridoTests: XCTestCase {
         _ = find(app.staticTexts["Servidor eliminado"])
         // The empty vault offers it without opening the menu.
         tap("Restaurar respaldo")
-        tapInFiles("label BEGINSWITH 'Tanatl-boveda'", in: app.cells, shot: "12-elegir-respaldo")
+        // A new simulator opens Files in its empty list of recent documents.
+        let backup = "label CONTAINS 'Tanatl-boveda'", anything = app.descendants(matching: .any)
+        func listed() -> Bool { anything.matching(NSPredicate(format: backup)).firstMatch.waitForExistence(timeout: 6) }
+        if !listed() { tapInFiles("label == 'Browse'", shot: "12-archivos") }
+        if !listed() { tapInFiles("label == 'On My iPhone'", in: anything, shot: "12-ubicaciones") }
+        tapInFiles(backup, in: anything, shot: "12-elegir-respaldo")
         fill("Contraseña del respaldo", "no es la contraseña", secret: true)
         tap("Restaurar")
-        XCTAssertTrue(find(app.descendants(matching: .any)["error"].firstMatch, 20).label.contains("La contraseña no es correcta"))
+        rejected("La contraseña no es correcta")
         app.secureTextFields["Contraseña del respaldo"].tap()
         app.secureTextFields["Contraseña del respaldo"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + password)
         shot("13-restaurar")

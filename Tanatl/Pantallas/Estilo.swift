@@ -50,13 +50,32 @@ struct IconButton: View {
     }
 }
 
-/// One row of the vault.
+/// One key of the row above the keyboard. The name is what VoiceOver reads.
+struct KeyCap: View {
+    let text: String
+    let name: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Dvg.base : Dvg.ivory)
+                .padding(.horizontal, 9).frame(minWidth: 44, minHeight: 44)
+                .background(on ? Dvg.gold : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 /// A fingerprint in two halves. Left alone, iOS breaks it with a hyphen that is not part of it.
 func inLines(_ fingerprint: String) -> String {
     let half = (fingerprint.count + 1) / 2
     return "\(fingerprint.prefix(half))\n\(fingerprint.dropFirst(half))"
 }
 
+/// One row of the vault.
 struct Tile<Options: View>: View {
     let icon: String
     var tint = Dvg.gold

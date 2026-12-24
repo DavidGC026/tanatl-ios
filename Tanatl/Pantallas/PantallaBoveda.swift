@@ -43,6 +43,7 @@ enum VaultSheet: Identifiable {
 struct VaultScreen: View {
     @EnvironmentObject private var vault: Vault
     @EnvironmentObject private var terminals: Terminals
+    @EnvironmentObject private var desktops: Desktops
     @Binding var received: BackupFile?
     @SceneStorage("section") private var section = VaultSection.servers
     @State private var sheet: VaultSheet?
@@ -69,6 +70,8 @@ struct VaultScreen: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 28)
+                // Two sections list the same servers. Without this, the lazy stack keeps the rows of the previous one.
+                .id(section)
             }
         }
         .background(Dvg.base.ignoresSafeArea())
@@ -166,6 +169,7 @@ struct VaultScreen: View {
             ForEach(groups[name] ?? []) { server in
                 Tile(icon: "server.rack", title: server.label, detail: detail(server)) { open(server) } options: {
                     Button { open(server) } label: { Label("Abrir terminal", systemImage: "terminal") }
+                    Button { watch(server) } label: { Label("Ver escritorio", systemImage: "display") }
                     Button { sheet = .settings(server) } label: { Label("Ajustes de la terminal", systemImage: "slider.horizontal.3") }
                     Button { sheet = .authorize(server, "") } label: { Label("Autorizar otra computadora", systemImage: "laptopcomputer") }
                     Button { sheet = .server(server) } label: { Label("Editar servidor", systemImage: "pencil") }
@@ -183,6 +187,13 @@ struct VaultScreen: View {
     }
 
     private func open(_ server: Server) { terminals.open(server, vault.content.host(server.id)) }
+
+    private func watch(_ server: Server) {
+        let vault = self.vault
+        desktops.open(server, password: vault.content.host(server.id).desktop) { password in
+            try? vault.change { $0.hosts[server.id, default: HostSettings()].desktop = password }
+        }
+    }
 
     private func copy(_ server: Server) {
         UIPasteboard.general.string = server.place?.short ?? server.address

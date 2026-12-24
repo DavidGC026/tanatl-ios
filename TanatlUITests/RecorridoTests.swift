@@ -2,7 +2,7 @@ import XCTest
 
 /// Uses the app as a person would, against the real server of scripts/laboratorio.sh.
 final class RecorridoTests: XCTestCase {
-    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String, tmux: String }
+    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String, tmux: String, escritorio: String }
     private let app = XCUIApplication()
     private var folder = URL(fileURLWithPath: "/")
 
@@ -176,6 +176,72 @@ final class RecorridoTests: XCTestCase {
         written("siete", "vuelve-42")
     }
 
+    func testEscritorio() throws {
+        let lab = try prepare()
+        let log = folder.appendingPathComponent("salida/escritorio.txt")
+        func events() -> [Substring] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n") }
+        func arrived(_ text: String, line: UInt = #line) {
+            let end = Date().addingTimeInterval(10)
+            while Date() < end {
+                if events().contains(where: { $0.hasPrefix(text) }) { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            shot("falta-evento")
+            XCTFail("No llegó «\(text)». Últimos: \(events().suffix(6))", line: line)
+        }
+        func watch() {
+            tap("Opciones de Servidor de prueba")
+            tap("Ver escritorio")
+            // The Mac of the tests can share its own screen too.
+            let ours = server("label BEGINSWITH 'Pantalla :3'")
+            if ours.waitForExistence(timeout: 4) { ours.tap() }
+        }
+        watch()
+        fill("Contraseña del escritorio", "no es", secret: true)
+        shot("20-clave-del-escritorio")
+        tap("Entrar")
+        XCTAssertTrue(find(app.descendants(matching: .any)["error"].firstMatch, 20).label.contains("no es correcta"))
+        app.secureTextFields["Contraseña del escritorio"].tap()
+        app.secureTextFields["Contraseña del escritorio"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + lab.escritorio)
+        tap("Entrar")
+        connected()
+        find(app.alerts.firstMatch).buttons["Entendido"].tap()
+        let desktop = find(app.descendants(matching: .any)["escritorio"].firstMatch)
+        let middle = desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.tap()
+        arrived("izquierdo 6")
+        middle.withOffset(CGVector(dx: 40, dy: 20)).press(forDuration: 1)
+        arrived("derecho 7")
+        shot("21-escritorio")
+
+        tap("Teclado")
+        for letter in ["h", "o", "l", "a"] { find(app.keys[letter]).tap() }
+        tap("Control")
+        find(app.keys["c"]).tap()
+        for symbol in ["68", "6f", "6c", "61", "ffe3", "63"] { arrived("tecla \(symbol) 1") }
+        shot("22-teclado")
+        tap("Ocultar teclado")
+
+        desktop.pinch(withScale: 2.5, velocity: 2)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("23-ampliado")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        tap("Ampliar o ver completo")
+        shot("24-horizontal")
+        XCUIDevice.shared.orientation = .portrait
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+
+        // The password is in the vault now.
+        tap("Volver")
+        watch()
+        connected()
+        XCTAssertFalse(app.secureTextFields["Contraseña del escritorio"].exists)
+        noPasswordOffer()
+        tap("Volver")
+        _ = find(app.staticTexts["Bóveda SSH"])
+    }
+
     func testLlavesYComandos() throws {
         _ = try prepare()
         tap("Opciones de Servidor de prueba")
@@ -258,7 +324,7 @@ final class RecorridoTests: XCTestCase {
         tap("Eliminar")
         app.alerts.buttons["Eliminar"].tap()
         _ = find(app.staticTexts["Servidor eliminado"])
-        tap("Más opciones")
+        // The empty vault offers it without opening the menu.
         tap("Restaurar respaldo")
         tapInFiles("label BEGINSWITH 'Tanatl-boveda'", in: app.cells, shot: "12-elegir-respaldo")
         fill("Contraseña del respaldo", "no es la contraseña", secret: true)

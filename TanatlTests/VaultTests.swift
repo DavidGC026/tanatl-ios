@@ -26,7 +26,7 @@ final class VaultTests: XCTestCase {
     private func content() -> VaultContent {
         VaultContent(keys: [VaultKey(name: "Llave", publicLine: "ssh-ed25519 AAAA", text: "TEXTO", phrase: "")],
                      snippets: [Snippet(name: "Disco", command: "df -h\ndu", run: true)],
-                     hosts: [newId(): HostSettings(group: "Casa", startup: "ls", persistent: true)],
+                     hosts: [newId(): HostSettings(group: "Casa", startup: "ls", persistent: true, desktop: "clave vnc")],
                      servers: [Server(label: "Casa", address: "sftp://192.168.1.20", user: "ana", password: "ñandú 🦆")])
     }
 

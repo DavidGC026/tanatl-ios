@@ -242,14 +242,7 @@ private struct TerminalFooter: View {
     }
 
     private func key(_ text: String, _ name: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Dvg.base : Dvg.ivory)
-                .padding(.horizontal, 9).frame(minWidth: 44, minHeight: 44)
-                .background(on ? Dvg.gold : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        KeyCap(text: text, name: name, on: on, action: action)
     }
 }
 

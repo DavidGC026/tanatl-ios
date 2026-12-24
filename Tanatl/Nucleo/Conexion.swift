@@ -69,13 +69,13 @@ final class SshConnection: @unchecked Sendable {
     }
 
     /// Opens a channel. `setUp` runs on its event loop before the server answers.
-    private func session(_ setUp: @escaping @Sendable (Channel) throws -> Void) async throws -> Channel {
+    private func session(_ type: SSHChannelType = .session, _ setUp: @escaping @Sendable (Channel) throws -> Void) async throws -> Channel {
         let channel = self.channel, watcher = self.watcher
         let promise = channel.eventLoop.makePromise(of: Channel.self)
         channel.eventLoop.execute {
             guard channel.isActive else { return promise.fail(watcher.error ?? ChannelError.ioOnClosedChannel) }
             do {
-                try channel.pipeline.syncOperations.handler(type: NIOSSHHandler.self).createChannel(promise, channelType: .session) { child, _ in
+                try channel.pipeline.syncOperations.handler(type: NIOSSHHandler.self).createChannel(promise, channelType: type) { child, _ in
                     child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMap {
                         child.eventLoop.makeCompletedFuture { try setUp(child) }
                     }
@@ -131,6 +131,37 @@ final class SshConnection: @unchecked Sendable {
         return try await status.futureResult.get()
     }
 
+    /// SSH does not let this user reach the ports of the server.
+    struct Forbidden: Error {}
+
+    /// A channel to a port of the server itself. Nil when nothing there greets as a desktop.
+    func line(to port: Int) async throws -> PortLine? {
+        let greeting = channel.eventLoop.makePromise(of: String.self)
+        let queue = ByteQueue()
+        let child: Channel
+        do {
+            let here = try SocketAddress(ipAddress: "127.0.0.1", port: 0)
+            child = try await session(.directTCPIP(.init(targetHost: "127.0.0.1", targetPort: port, originatorAddress: here))) { child in
+                try child.pipeline.syncOperations.addHandler(LineHandler(greeting: greeting, queue: queue))
+                child.setOption(ChannelOptions.autoRead, value: false).whenFailure { child.pipeline.fireErrorCaught($0) }
+            }
+        } catch {
+            greeting.fail(error)
+            guard let ssh = error as? NIOSSHError, ssh.type == .channelSetupRejected else { throw error }
+            if ssh.description.contains("Reason: 1 ") { throw Forbidden() }
+            return nil
+        }
+        // Something that never greets would keep this waiting.
+        let limit = child.eventLoop.scheduleTask(in: .seconds(6)) { child.close(promise: nil) }
+        defer { limit.cancel() }
+        guard let banner = try? await greeting.futureResult.get(), Rfb.version(banner) != nil else {
+            child.close(promise: nil)
+            return nil
+        }
+        return PortLine(port: port, banner: banner, queue: queue, channel: child)
+    }
+
+    var isActive: Bool { channel.isActive }
     func close() { channel.close(promise: nil) }
 
     /// The fingerprint that the server presents now. No credentials are sent.
@@ -431,6 +462,78 @@ private final class ScriptHandler: ChannelInboundHandler, @unchecked Sendable {
     private func finish(_ result: Result<Int, Error>) {
         status?.completeWith(result)
         status = nil
+    }
+}
+
+/// A channel to a port of the server. Every method can be called from any thread and does nothing after the end.
+final class PortLine: @unchecked Sendable {
+    let port: Int
+    /// The first twelve bytes, which are not in the queue.
+    let banner: String
+    let queue: ByteQueue
+    private let channel: Channel
+
+    fileprivate init(port: Int, banner: String, queue: ByteQueue, channel: Channel) {
+        self.port = port
+        self.banner = banner
+        self.queue = queue
+        self.channel = channel
+    }
+
+    func write(_ bytes: [UInt8]) {
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(bytes: bytes))), promise: nil)
+    }
+
+    func close() {
+        queue.end()
+        channel.close(promise: nil)
+    }
+}
+
+private final class LineHandler: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = SSHChannelData
+    private var greeting: EventLoopPromise<String>?
+    private let queue: ByteQueue
+    private var first: [UInt8] = []
+
+    init(greeting: EventLoopPromise<String>, queue: ByteQueue) {
+        self.greeting = greeting
+        self.queue = queue
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        context.fireChannelActive()
+        context.read()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        guard case .byteBuffer(let buffer) = unwrapInboundIn(data).data else { return }
+        guard greeting != nil else { return queue.feed(Array(buffer.readableBytesView)) }
+        first += buffer.readableBytesView
+        guard first.count >= 12 else { return }
+        queue.feed(Array(first.dropFirst(12)))
+        greeting?.succeed(String(decoding: first.prefix(12), as: UTF8.self))
+        greeting = nil
+    }
+
+    func channelReadComplete(context: ChannelHandlerContext) {
+        let channel = context.channel
+        // The server waits while the picture cannot keep up.
+        queue.whenRoom { channel.read() }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let event = event as? ChannelEvent, event == .inputClosed { context.close(promise: nil) }
+        else { context.fireUserInboundEventTriggered(event) }
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) { context.close(promise: nil) }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        greeting?.fail(ChannelEnded())
+        greeting = nil
+        queue.end()
+        context.fireChannelInactive()
     }
 }
 

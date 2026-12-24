@@ -263,10 +263,51 @@ struct SettingsForm: View {
             let name = group.trimmingCharacters(in: .whitespacesAndNewlines)
             guard isPlain(name, max: Limit.name) else { throw Problem("Usa un grupo de hasta \(Limit.name) caracteres.") }
             let command = try checkedCommand(startup.trimmingCharacters(in: .whitespacesAndNewlines))
-            try vault.change { $0.hosts[server.id] = HostSettings(group: name, startup: command, persistent: persistent) }
+            var settings = vault.content.host(server.id)
+            settings.group = name
+            settings.startup = command
+            settings.persistent = persistent
+            try vault.change { $0.hosts[server.id] = settings }
             done("Servidor actualizado")
             dismiss()
         } catch { self.error = SshConnection.message(error) }
+    }
+}
+
+/// Stays open until the desktop accepts the password.
+struct DesktopPasswordForm: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var desktop: RemoteDesktop
+    @State private var password = ""
+    @State private var keep = true
+    @State private var sent = false
+    @State private var error: String?
+
+    var body: some View {
+        FormFrame(title: "Contraseña VNC", hint: "Es la del escritorio de «\(desktop.server.label)», que puede ser distinta de la de tu usuario.",
+                  button: "Entrar", error: $error, working: sent ? "Entrando…" : nil, secrets: [$password], submit: submit) {
+            Section {
+                Field(name: "Contraseña del escritorio", example: "Contraseña", text: $password, secret: true)
+                Toggle("Guardar en la bóveda", isOn: $keep)
+            }
+        }
+        .onAppear { if desktop.state == .password(wrong: true) { error = "La contraseña guardada ya no es correcta." } }
+        .onChange(of: desktop.state) { _, now in
+            guard sent, now != .searching else { return }
+            sent = false
+            if case .password = now { return error = "La contraseña no es correcta." }
+            Task {
+                await empty([$password])
+                dismiss()
+            }
+        }
+    }
+
+    private func submit() {
+        guard !password.isEmpty else { return error = "Escribe la contraseña." }
+        error = nil
+        sent = true
+        desktop.enter(password, keep: keep)
     }
 }
 
@@ -434,7 +475,7 @@ struct AuthorizeForm: View {
     private var server: Server? { vault.content.servers.first { $0.id == target } }
 
     var body: some View {
-        FormFrame(title: "Autorizar otra computadora",
+        FormFrame(title: "Autorizar equipo",
                   hint: "Pega la llave pública de esa computadora, el archivo que termina en .pub. Podrá abrir terminales y ver archivos"
                     + (server.map { " en «\($0.label)» como \($0.user)." } ?? "."),
                   button: "Autorizar", error: $error, working: working, submit: authorize) {

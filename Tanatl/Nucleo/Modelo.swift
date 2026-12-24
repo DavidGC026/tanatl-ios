@@ -68,10 +68,12 @@ struct Tunnel: Identifiable, Equatable, Codable {
 }
 
 /// `startup` runs when a session opens, for example «df -h». `persistent` keeps each tab in its own tmux session of the server.
+/// `desktop` is the password of its VNC server.
 struct HostSettings: Equatable {
     var group = ""
     var startup = ""
     var persistent = false
+    var desktop = ""
 }
 
 /// When `privateKey` is present, `password` holds its passphrase.
@@ -263,7 +265,7 @@ extension Array where Element: Identifiable {
 
 /// The JSON that Tanatl uses on Android. Reading checks everything, because a backup is a file from outside.
 enum VaultCodec {
-    private struct Host: Codable { var id: String; var group: String; var startup: String; var persistent: Bool? }
+    private struct Host: Codable { var id: String; var group: String; var startup: String; var persistent: Bool?; var desktop: String? }
     private struct Document: Codable {
         var version: Int
         var keys: [VaultKey]?
@@ -278,7 +280,7 @@ enum VaultCodec {
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         return try encoder.encode(Document(version: 1, keys: content.keys, snippets: content.snippets, tunnels: content.tunnels,
             hosts: content.hosts.sorted { $0.key < $1.key }.map {
-                Host(id: $0.key, group: $0.value.group, startup: $0.value.startup, persistent: $0.value.persistent)
+                Host(id: $0.key, group: $0.value.group, startup: $0.value.startup, persistent: $0.value.persistent, desktop: $0.value.desktop)
             },
             accounts: content.servers))
     }
@@ -308,9 +310,9 @@ enum VaultCodec {
             return tunnel
         }
         for item in try list(document.hosts, { $0 }) {
-            try need(isPlain(item.group, max: Limit.name))
+            try need(isPlain(item.group, max: Limit.name) && (item.desktop ?? "").utf16.count <= 256)
             content.hosts[try id(item.id)] = HostSettings(group: item.group, startup: try checkedCommand(item.startup),
-                                                              persistent: item.persistent ?? false)
+                                                              persistent: item.persistent ?? false, desktop: item.desktop ?? "")
         }
         content.servers = try list(document.accounts) { item in
             var server = item

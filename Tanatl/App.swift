@@ -8,12 +8,14 @@ extension UTType {
 @main struct TanatlApp: App {
     @StateObject private var vault = Vault()
     @StateObject private var terminals = Terminals()
+    @StateObject private var desktops = Desktops()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(vault)
                 .environmentObject(terminals)
+                .environmentObject(desktops)
                 .preferredColorScheme(.dark)
                 .tint(Dvg.gold)
         }
@@ -23,6 +25,7 @@ extension UTType {
 struct RootView: View {
     @EnvironmentObject private var vault: Vault
     @EnvironmentObject private var terminals: Terminals
+    @EnvironmentObject private var desktops: Desktops
     @Environment(\.scenePhase) private var phase
     @State private var cover = PrivacyCover()
     /// A backup opened from Files or another app. It waits until the vault is open.
@@ -33,13 +36,18 @@ struct RootView: View {
             Dvg.base.ignoresSafeArea()
             // Removing these views also closes their forms, so nothing of the vault stays on the screen.
             if vault.phase != .open { LockScreen() }
+            else if let desktop = desktops.current { DesktopScreen(desktop: desktop) }
             else if terminals.showing, terminals.current != nil { TerminalScreen() }
             else { VaultScreen(received: $received) }
         }
         .task { await vault.unlock() }
-        .onChange(of: phase == .active && vault.phase == .open, initial: true) { _, now in terminals.awake = now }
+        .onChange(of: phase == .active && vault.phase == .open, initial: true) { _, now in
+            terminals.awake = now
+            desktops.awake = now
+        }
         .onOpenURL { url in
             terminals.showing = false
+            desktops.close()
             received = BackupFile(url: url)
         }
         .onChange(of: phase) { _, now in

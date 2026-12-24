@@ -17,6 +17,7 @@ en() { xcrun simctl spawn "$simulador" "$@"; }
 en notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
 en notifyutil -p com.apple.BiometricKit.enrollmentChanged
 xcrun simctl ui "$simulador" appearance dark
+xcrun simctl keychain "$simulador" add-root-cert /tmp/tanatl-lab/autoridad.crt
 # Sin la explicación de iOS sobre deslizar el dedo para escribir, que tapa el teclado la primera vez.
 en defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
 en defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true

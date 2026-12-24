@@ -31,7 +31,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Tanatl usa Face ID para abrir la bóveda con tus servidores, contraseñas y llaves.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Tanatl se conecta por SSH a los servidores de tu red que agregues.</string>
+	<string>Tanatl se conecta a los servidores y al Nextcloud de tu red que agregues.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -4,7 +4,7 @@ import XCTest
 
 /// The data of scripts/laboratorio.sh, which starts a real OpenSSH server.
 struct Lab: Decodable {
-    let puerto: Int, usuario: String, clave: String, frase: String, ecdsa: String, ed25519: String, tmux: String, escritorio: String
+    let puerto: Int, usuario: String, clave: String, frase: String, ecdsa: String, ed25519: String, tmux: String, escritorio: String, nube: String
 
     static func open() throws -> (Lab, URL) {
         guard let path = ProcessInfo.processInfo.environment["TANATL_LAB"] else { throw XCTSkip("Necesita scripts/laboratorio.sh") }

@@ -56,7 +56,7 @@ sudo /usr/sbin/sshd -t -f "$lab/sshd_config"
 sudo /usr/sbin/sshd -f "$lab/sshd_config" -E "$lab/sshd.log"
 huella() { ssh-keygen -lf "$lab/host_$1.pub" | awk '{ print $2 }'; }
 cat > "$lab/datos.json" <<FIN
-{ "puerto": 2222, "usuario": "$usuario", "clave": "$clave", "frase": "$frase", "ecdsa": "$(huella ecdsa)", "ed25519": "$(huella ed25519)", "tmux": "$(command -v tmux)", "escritorio": "$visor" }
+{ "puerto": 2222, "usuario": "$usuario", "clave": "$clave", "frase": "$frase", "ecdsa": "$(huella ecdsa)", "ed25519": "$(huella ed25519)", "tmux": "$(command -v tmux)", "escritorio": "$visor", "nube": "localhost:8443" }
 FIN
 ssh-keyscan -T 5 -p 2222 127.0.0.1 2>/dev/null | wc -l | awk '{ exit !($1 >= 2) }'
 
@@ -74,4 +74,10 @@ fi
 nohup python3 "$(dirname "$0")/escritorio.py" 5903 "$visor" "$lab/salida/escritorio.txt" > "$lab/escritorio.log" 2>&1 < /dev/null &
 for _ in $(seq 20); do grep -q listo "$lab/escritorio.log" && break; sleep 0.5; done
 grep listo "$lab/escritorio.log" || { cat "$lab/escritorio.log"; exit 1; }
+# Un Nextcloud de mentira con HTTPS. probar.sh agrega su autoridad al iPhone simulado.
+bash "$(dirname "$0")/certificado.sh" "$lab"
+nohup node "$(dirname "$0")/nube.mjs" "$lab" 8443 > "$lab/nube.log" 2>&1 < /dev/null &
+for _ in $(seq 20); do [[ -f "$lab/nube.listo" ]] && break; sleep 0.5; done
+[[ -f "$lab/nube.listo" ]] || { cat "$lab/nube.log"; exit 1; }
+curl -sS --cacert "$lab/autoridad.crt" -o /dev/null -w 'La nube de prueba respondió %{http_code}\n' https://localhost:8443/
 echo "Servidor de prueba listo."

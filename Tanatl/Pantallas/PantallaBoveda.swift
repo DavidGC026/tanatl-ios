@@ -21,7 +21,7 @@ struct BackupFile: Identifiable {
 
 enum VaultSheet: Identifiable {
     case server(Server?), settings(Server), newKey, importKey(text: String, name: String), renameKey(VaultKey), snippet(Snippet?)
-    case install(VaultKey), authorize(Server?, String), backup, restore(data: Data, name: String), about
+    case install(VaultKey), authorize(Server?, String), backup, restore(data: Data, name: String), sync, about
 
     var id: String {
         switch self {
@@ -35,6 +35,7 @@ enum VaultSheet: Identifiable {
         case .authorize: return "authorize"
         case .backup: return "backup"
         case .restore: return "restore"
+        case .sync: return "sync"
         case .about: return "about"
         }
     }
@@ -44,6 +45,7 @@ struct VaultScreen: View {
     @EnvironmentObject private var vault: Vault
     @EnvironmentObject private var terminals: Terminals
     @EnvironmentObject private var desktops: Desktops
+    @EnvironmentObject private var syncing: Syncing
     @Binding var received: BackupFile?
     @SceneStorage("section") private var section = VaultSection.servers
     @State private var sheet: VaultSheet?
@@ -61,12 +63,14 @@ struct VaultScreen: View {
             sections
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
+                    if vault.sync != nil, syncing.problem != nil { SyncRow { syncChoices } }
                     switch section {
                     case .servers: servers
                     case .keys: keys
                     case .snippets: snippets
                     case .prints: prints
                     }
+                    if vault.sync != nil, syncing.problem == nil { SyncRow { syncChoices } }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 28)
@@ -100,6 +104,11 @@ struct VaultScreen: View {
                 } else { IconButton(icon: "plus", name: "Agregar", tint: Dvg.gold) { add() } }
             }
             Menu {
+                if vault.sync == nil {
+                    Button { sheet = .sync } label: { Label("Sincronizar con Nextcloud", systemImage: "icloud") }
+                } else {
+                    Menu { syncChoices } label: { Label("Sincronización con Nextcloud", systemImage: "icloud") }
+                }
                 Button { sheet = .backup } label: { Label("Guardar respaldo cifrado", systemImage: "square.and.arrow.up") }
                 Button { choose(.backup) } label: { Label("Restaurar respaldo", systemImage: "square.and.arrow.down") }
                 Button { sheet = .about } label: { Label("Acerca de Tanatl", systemImage: "info.circle") }
@@ -201,7 +210,7 @@ struct VaultScreen: View {
     }
 
     private func remove(_ server: Server) {
-        ask = Ask(title: "Eliminar «\(server.label)»", text: "Se quitará de este iPhone con su contraseña y sus ajustes. Las llaves de la bóveda se conservan.",
+        ask = Ask(title: "Eliminar «\(server.label)»", text: "Se quitará de este iPhone\(elsewhere) con su contraseña y sus ajustes. Las llaves de la bóveda se conservan.",
                   button: "Eliminar", destructive: true) { change("Servidor eliminado") { $0.remove(server: server.id) } }
     }
 
@@ -238,7 +247,7 @@ struct VaultScreen: View {
         if vault.content.uses(key) > 0 {
             ask = Ask(title: "La llave está en uso", text: "Edita o quita primero los servidores que entran con ella.")
         } else {
-            ask = Ask(title: "Eliminar «\(key.name)»", text: "Se borrará de este iPhone y no se podrá recuperar sin un respaldo. En los servidores seguirá en authorized_keys hasta que la quites.",
+            ask = Ask(title: "Eliminar «\(key.name)»", text: "Se borrará de este iPhone\(elsewhere) y no se podrá recuperar sin un respaldo. En los servidores seguirá en authorized_keys hasta que la quites.",
                       button: "Eliminar", destructive: true) { change("Llave eliminada") { $0.keys.removeAll { $0.id == key.id } } }
         }
     }
@@ -344,6 +353,40 @@ struct VaultScreen: View {
         take(file.url, .backup)
     }
 
+    // MARK: Shared vault
+
+    private var syncChoices: SyncChoices {
+        SyncChoices(missing: syncing.missing) { recreate in
+            work("Sincronizando…") {
+                if let problem = await syncing.now(vault, recreate: recreate) { throw Problem(problem) }
+                say("Bóveda sincronizada")
+            }
+        } stop: {
+            ask = Ask(title: "Dejar de sincronizar", text: "Este iPhone conserva su bóveda, pero ya no compartirá cambios con los demás dispositivos.",
+                      button: "Dejar de sincronizar") { leave(erasing: false) }
+        } erase: {
+            ask = Ask(title: "Borrar la copia de Nextcloud",
+                      text: "Ningún dispositivo pierde su bóveda, pero todos dejarán de compartirla. Para usar otra contraseña, borra la copia y conecta de nuevo cada dispositivo.",
+                      button: "Borrar la copia", destructive: true) { leave(erasing: true) }
+        }
+    }
+
+    private func leave(erasing: Bool) {
+        guard let account = vault.sync?.account else { return }
+        work(erasing ? "Borrando la copia…" : "Guardando…") {
+            let cloud = CloudVault(account: account)
+            await syncing.settle()
+            if erasing { try await cloud.delete() }
+            try vault.set(sync: nil)
+            syncing.forget()
+            say(erasing ? "Copia borrada de Nextcloud" : "Sincronización desactivada")
+            Task { await cloud.revoke() }
+        }
+    }
+
+    /// A deletion also reaches the other devices, and the question must say so.
+    private var elsewhere: String { vault.sync == nil ? "" : " y, al sincronizar, de tus otros dispositivos," }
+
     // MARK: Shared
 
     private func add() {
@@ -397,6 +440,7 @@ struct VaultScreen: View {
         case .authorize(let server, let text): AuthorizeForm(server: server, text: text, done: say)
         case .backup: BackupForm(done: say)
         case .restore(let data, let name): RestoreForm(data: data, name: name, done: say)
+        case .sync: SyncForm(done: say)
         case .about: AboutScreen()
         }
     }

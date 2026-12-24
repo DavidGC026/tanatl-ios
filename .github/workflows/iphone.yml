@@ -81,7 +81,9 @@ jobs:
         run: bash scripts/probar.sh "$RUNNER_TEMP/librerias" "$RUNNER_TEMP/resultados" ${{ matrix.grupo }}
       - name: Ver el registro del servidor de prueba
         if: failure()
-        run: sudo tail -80 /tmp/tanatl-lab/sshd.log
+        run: |
+          sudo tail -80 /tmp/tanatl-lab/sshd.log
+          tail -40 /tmp/tanatl-lab/nube.log /tmp/tanatl-lab/salida/nube.txt
       - name: Leer con ssh-keygen la llave que creó la app
         if: matrix.grupo == 'TanatlTests'
         run: |
@@ -95,4 +97,6 @@ jobs:
             ${{ runner.temp }}/resultados/registro.txt
             ${{ runner.temp }}/resultados/procesador.txt
             ${{ runner.temp }}/resultados/capturas
+            /tmp/tanatl-lab/salida/nube.txt
+            /tmp/tanatl-lab/salida/*.tanatlsync
           retention-days: 7

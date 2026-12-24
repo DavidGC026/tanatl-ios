@@ -9,6 +9,7 @@ extension UTType {
     @StateObject private var vault = Vault()
     @StateObject private var terminals = Terminals()
     @StateObject private var desktops = Desktops()
+    @StateObject private var syncing = Syncing()
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,7 @@ extension UTType {
                 .environmentObject(vault)
                 .environmentObject(terminals)
                 .environmentObject(desktops)
+                .environmentObject(syncing)
                 .preferredColorScheme(.dark)
                 .tint(Dvg.gold)
         }
@@ -26,6 +28,7 @@ struct RootView: View {
     @EnvironmentObject private var vault: Vault
     @EnvironmentObject private var terminals: Terminals
     @EnvironmentObject private var desktops: Desktops
+    @EnvironmentObject private var syncing: Syncing
     @Environment(\.scenePhase) private var phase
     @State private var cover = PrivacyCover()
     /// A backup opened from Files or another app. It waits until the vault is open.
@@ -44,7 +47,10 @@ struct RootView: View {
         .onChange(of: phase == .active && vault.phase == .open, initial: true) { _, now in
             terminals.awake = now
             desktops.awake = now
+            if now { syncing.start(vault) }
         }
+        // A change made on any screen leaves right away. What a round brings is already shared, so it starts nothing.
+        .onChange(of: vault.content) { if vault.phase == .open, vault.unshared { syncing.start(vault) } }
         .onOpenURL { url in
             terminals.showing = false
             desktops.close()
@@ -81,7 +87,7 @@ struct LockScreen: View {
                 Button { Task { await vault.unlock() } } label: { Label("Reintentar", systemImage: "arrow.clockwise") }
                     .buttonStyle(PillStyle())
                 Button {
-                    ask = Ask(title: "Vaciar la bóveda", text: "Se borrarán los servidores, las llaves y los comandos de este iPhone. Solo podrás recuperarlos con un respaldo.",
+                    ask = Ask(title: "Vaciar la bóveda", text: "Se borrarán los servidores, las llaves y los comandos de este iPhone. Solo podrás recuperarlos con un respaldo o con la copia de tu Nextcloud.",
                               button: "Vaciar", destructive: true) { vault.clear() }
                 } label: { Label("Vaciar la bóveda", systemImage: "trash") }
                     .buttonStyle(PillStyle(tint: Dvg.danger, fill: Dvg.card))

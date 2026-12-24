@@ -40,8 +40,9 @@ private enum DeviceKey {
 /// The whole vault is one encrypted file, so an interrupted write keeps the previous one whole.
 private enum VaultFile {
     private static let mark = Data("com.dvguzman.tanatl.boveda.v1".utf8)
+    private static let syncMark = Data("com.dvguzman.tanatl.sincronia.v1".utf8)
 
-    private static func place() throws -> URL {
+    private static func place(_ name: String = "boveda.bin") throws -> URL {
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         var folder = base.appendingPathComponent("Boveda", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -49,7 +50,7 @@ private enum VaultFile {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
-        return folder.appendingPathComponent("boveda.bin")
+        return folder.appendingPathComponent(name)
     }
 
     static func open(_ context: LAContext) throws -> (SymmetricKey, VaultContent) {
@@ -74,7 +75,31 @@ private enum VaultFile {
         } catch { throw Problem("No se pudo guardar la bóveda cifrada.") }
     }
 
-    static func clear() throws { try FileManager.default.removeItem(at: try place()) }
+    /// Uses the same key, so it is lost together with the vault. An empty vault must never look like one where everything was deleted.
+    static func sync(_ key: SymmetricKey) -> SyncState? {
+        guard let place = try? place("sincronia.bin"), let data = try? Data(contentsOf: place),
+              let box = try? AES.GCM.SealedBox(combined: data),
+              let plain = try? AES.GCM.open(box, using: key, authenticating: syncMark) else { return nil }
+        return try? JSONDecoder().decode(SyncState.self, from: plain)
+    }
+
+    static func save(_ state: SyncState?, _ key: SymmetricKey) throws {
+        do {
+            let place = try place("sincronia.bin")
+            guard let state else {
+                if FileManager.default.fileExists(atPath: place.path) { try FileManager.default.removeItem(at: place) }
+                return
+            }
+            guard let sealed = try AES.GCM.seal(try JSONEncoder().encode(state), using: key, authenticating: syncMark).combined else { throw Problem("") }
+            try sealed.write(to: place, options: [.atomic, .completeFileProtection])
+        } catch { throw Problem("No se pudo guardar el estado de la sincronización.") }
+    }
+
+    static func clear() throws {
+        let sync = try place("sincronia.bin")
+        if FileManager.default.fileExists(atPath: sync.path) { try FileManager.default.removeItem(at: sync) }
+        try FileManager.default.removeItem(at: try place())
+    }
 }
 
 /// Everything stays in memory only while the vault is open.
@@ -83,6 +108,8 @@ private enum VaultFile {
 
     @Published private(set) var phase = Phase.locked
     @Published private(set) var content = VaultContent()
+    /// Nil when this iPhone does not share its vault.
+    @Published private(set) var sync: SyncState?
     /// Why the last attempt did not open the vault.
     @Published private(set) var hint: String?
     private var key: SymmetricKey?
@@ -110,9 +137,13 @@ private enum VaultFile {
             return
         }
         do {
-            let (key, content) = try await Task.detached { try VaultFile.open(context) }.value
+            let (key, content, sync) = try await Task.detached {
+                let (key, content) = try VaultFile.open(context)
+                return (key, content, VaultFile.sync(key))
+            }.value
             self.key = key
             self.content = content
+            self.sync = sync
             leftAt = nil
             phase = .open
         } catch { phase = .broken(SshConnection.message(error)) }
@@ -120,8 +151,9 @@ private enum VaultFile {
 
     func lock() {
         key = nil
-        content = VaultContent()
         phase = .locked
+        content = VaultContent()
+        sync = nil
     }
 
     func left() { if phase == .open, leftAt == nil { leftAt = .now } }
@@ -142,11 +174,89 @@ private enum VaultFile {
         content = next
     }
 
+    /// Whether something changed here that the other devices do not have.
+    var unshared: Bool {
+        guard let sync else { return false }
+        return sync.base.map { !VaultMerge.same(content, $0.content) } ?? true
+    }
+
+    func set(sync state: SyncState?) throws {
+        guard phase == .open, let key else { throw Problem("La bóveda está bloqueada.") }
+        // The key only stays when there is a vault, and an empty one may not have been saved yet.
+        if sync == nil { try VaultFile.save(content, key) }
+        try VaultFile.save(state, key)
+        sync = state
+    }
+
     /// Only for a vault that this iPhone cannot open any more.
     func clear() {
         do {
             try VaultFile.clear()
             lock()
         } catch { phase = .broken("No se pudo vaciar la bóveda.") }
+    }
+}
+
+extension Vault: SyncLocal {
+    func commit(taken: VaultContent, merged: VaultContent, state: SyncState) throws {
+        // It was locked, turned off or connected again in the meantime. The next round reaches the same result.
+        guard phase == .open, let current = sync, current.salt == state.salt, current.account == state.account else { return }
+        let now = content
+        let target = VaultMerge.same(now, taken) ? merged : VaultMerge.merge(base: taken, mine: now, theirs: merged, winner: .mine)
+        if !VaultMerge.same(now, target) { try change { $0 = target } }
+        try set(sync: state)
+    }
+}
+
+/// One round at a time. It runs when the vault opens, when the app returns and after each change.
+@MainActor final class Syncing: ObservableObject {
+    @Published private(set) var running = false
+    @Published private(set) var problem: String?
+    /// The file is no longer in Nextcloud.
+    @Published private(set) var missing = false
+    private var again = false
+
+    func start(_ vault: Vault) { Task { await run(vault) } }
+
+    /// Returns why it failed, or nil.
+    @discardableResult func run(_ vault: Vault, recreate: Bool = false) async -> String? {
+        guard vault.sync != nil else { return nil }
+        if running {
+            again = true
+            return nil
+        }
+        running = true
+        repeat {
+            again = false
+            guard let account = vault.sync?.account else { break }
+            do {
+                try await VaultSync.round(vault, CloudVault(account: account), recreate: recreate)
+                problem = nil
+                missing = false
+            } catch is CancellationError {
+            } catch is CloudMissing {
+                missing = true
+                problem = "La bóveda ya no está en Nextcloud. Este iPhone conserva la suya."
+            } catch {
+                missing = false
+                problem = SshConnection.message(error)
+            }
+        } while again
+        running = false
+        return problem
+    }
+
+    /// Waits for the round in progress.
+    func settle() async { while running { try? await Task.sleep(for: .milliseconds(100)) } }
+
+    /// For the person, who waits for the answer.
+    func now(_ vault: Vault, recreate: Bool = false) async -> String? {
+        await settle()
+        return await run(vault, recreate: recreate)
+    }
+
+    func forget() {
+        problem = nil
+        missing = false
     }
 }

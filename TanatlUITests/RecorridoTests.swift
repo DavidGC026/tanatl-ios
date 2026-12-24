@@ -2,7 +2,7 @@ import XCTest
 
 /// Uses the app as a person would, against the real server of scripts/laboratorio.sh.
 final class RecorridoTests: XCTestCase {
-    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String, tmux: String, escritorio: String }
+    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String, tmux: String, escritorio: String, nube: String }
     private let app = XCUIApplication()
     private var folder = URL(fileURLWithPath: "/")
 
@@ -350,6 +350,91 @@ final class RecorridoTests: XCTestCase {
         noPasswordOffer()
         find(server()).tap()
         connected()
+    }
+
+    func testSincronia() throws {
+        let lab = try prepare()
+        let password = "nube-\(Int.random(in: 100_000_000...999_999_999))"
+        let state = app.buttons["sincronia"].firstMatch
+        func synced(_ text: String = "Sincronizada con localhost", line: UInt = #line) {
+            let done = expectation(for: NSPredicate(format: "label BEGINSWITH %@", text), evaluatedWith: state)
+            if XCTWaiter.wait(for: [done], timeout: 20) != .completed {
+                shot("falta-sincronizar")
+                XCTFail("Se esperaba «\(text)»: \(state.exists ? state.label : "")", line: line)
+            }
+        }
+        /// What another device changes in the shared vault. See scripts/nube.mjs.
+        func other(_ order: [String: String]) throws {
+            try JSONEncoder().encode(order.merging(["clave": password]) { $1 }).write(to: folder.appendingPathComponent("salida/orden.json"))
+            find(state).tap()
+            tap("Sincronizar ahora")
+        }
+        func cloud() -> String { (try? String(contentsOf: folder.appendingPathComponent("salida/nube.txt"), encoding: .utf8)) ?? "" }
+
+        tap("Más opciones")
+        tap("Sincronizar con Nextcloud")
+        fill("Dirección de Nextcloud", lab.nube)
+        shot("25-nube")
+        tap("Continuar")
+        tapInFiles("label == 'Autorizar'", in: app.descendants(matching: .button), shot: "26-autorizar")
+        fill("Contraseña de la bóveda", "corta", secret: true)
+        tap("Crear")
+        rejected("Usa al menos 12 caracteres")
+        app.secureTextFields["Contraseña de la bóveda"].tap()
+        app.secureTextFields["Contraseña de la bóveda"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + password)
+        fill("Repite la contraseña", password, secret: true)
+        shot("27-contraseña-de-la-boveda")
+        tap("Crear")
+        synced()
+        noPasswordOffer()
+        shot("28-sincronizada")
+
+        try other(["agrega": "Desde otro equipo"])
+        _ = find(server("label BEGINSWITH 'Desde otro equipo'"), 20)
+        synced()
+        shot("29-llega-de-otro-equipo")
+
+        // Without a network the vault still works, and the change leaves later.
+        let offline = folder.appendingPathComponent("salida/sin-red")
+        try Data().write(to: offline)
+        tap("Comandos")
+        tap("Agregar comando")
+        fill("Nombre", "Sin red")
+        fill("Comando", "uptime")
+        tap("Guardar")
+        synced("Sin sincronizar")
+        shot("30-sin-red")
+        try FileManager.default.removeItem(at: offline)
+        find(state).tap()
+        tap("Sincronizar ahora")
+        synced()
+
+        // The connection with the cloud survives the end of the process, and a deletion arrives on its own.
+        app.terminate()
+        try JSONEncoder().encode(["clave": password, "borra": "Desde otro equipo"]).write(to: folder.appendingPathComponent("salida/orden.json"))
+        app.launch()
+        _ = find(app.staticTexts["Bóveda SSH"], 30)
+        tap("Servidores")
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: server("label BEGINSWITH 'Desde otro equipo'"))
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 25), .completed)
+        synced()
+        _ = find(server())
+
+        find(state).tap()
+        shot("31-opciones-de-la-nube")
+        tap("Dejar de sincronizar aquí")
+        app.alerts.buttons["Dejar de sincronizar"].tap()
+        _ = find(app.staticTexts["Sincronización desactivada"])
+        XCTAssertFalse(state.exists)
+        _ = find(server())
+        // Nextcloud also forgot the access of this iPhone.
+        let end = Date().addingTimeInterval(10)
+        while Date() < end, !cloud().contains("DELETE /ocs/v2.php/core/apppassword 200") { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertTrue(cloud().contains("DELETE /ocs/v2.php/core/apppassword 200"))
+        tap("Comandos")
+        tap("Opciones de Sin red")
+        tap("Eliminar")
+        app.alerts.buttons["Eliminar"].tap()
     }
 
     /// Files runs in another process. XCTest sees its buttons but does not know that they can be touched, so this uses their place.

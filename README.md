@@ -13,9 +13,10 @@ Tus servidores SSH en el iPhone, dentro de una bóveda que se abre con Face ID. 
 - **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en el servidor desde la app. También puedes pegar la llave pública de otra computadora y autorizarla en un servidor.
 - **Comandos** guardados, que se escriben o se ejecutan al tocarlos.
 - **Huellas** de cada servidor. Si una cambia, Tanatl bloquea la conexión.
+- **Sincronización** cifrada con tus otros dispositivos por medio de tu Nextcloud.
 - **Respaldo cifrado** `.tanatlvault`, compatible en los dos sentidos con Tanatl para Android.
 
-Todavía no incluye el explorador de archivos ni los túneles. Los túneles de un respaldo de Android se conservan, aunque esta versión no los muestra.
+Todavía no incluye el explorador de archivos ni los túneles. Los túneles que llegan de Android se conservan, aunque esta versión no los muestra.
 
 ## Instalar
 
@@ -33,7 +34,21 @@ Instala las versiones nuevas sobre la anterior y con el mismo Apple ID. Si borra
 2. Pasa el archivo al iPhone, por ejemplo con tu nube.
 3. En el iPhone abre **⋮ → Restaurar respaldo** o toca el archivo en la app Archivos.
 
-Restaurar solo agrega lo que falta. No reemplaza nada.
+Restaurar solo agrega lo que falta. No reemplaza nada. Si quieres que los cambios lleguen solos a todos tus dispositivos, usa la sincronización.
+
+## Sincronizar con Nextcloud
+
+Tanatl guarda en tu Nextcloud un solo archivo cifrado, `Tanatl/boveda.tanatlsync`, con tus servidores, contraseñas, llaves y comandos. Tanatl para Android y TV usa el mismo.
+
+1. En el iPhone abre **⋮ → Sincronizar con Nextcloud** y escribe la dirección de tu nube. Debe usar HTTPS.
+2. Inicia sesión en la página de Nextcloud y autoriza a Tanatl. La app recibe un acceso propio y no ve tu contraseña.
+3. En el primer dispositivo elige la contraseña de la bóveda, de al menos 12 caracteres. En los demás escribe esa misma.
+
+- **Cuándo.** Al abrir la bóveda, al volver a la app y después de cada cambio. Sin red, el cambio espera.
+- **Cambios en dos dispositivos.** Se conservan los dos. Si ambos cambiaron lo mismo, queda el último que sincronizó. Una edición gana a un borrado.
+- **Borrar** un servidor, una llave o un comando lo borra también en los demás dispositivos.
+- **Dejar de sincronizar** conserva la bóveda del iPhone y retira su acceso a Nextcloud.
+- **La contraseña de la bóveda** no se guarda en Nextcloud y no se puede recuperar. Si la olvidas, borra la copia de Nextcloud desde un dispositivo que tenga la bóveda y vuelve a conectar todos.
 
 ## Sesión persistente
 
@@ -67,13 +82,13 @@ La contraseña VNC es distinta de la del usuario y puedes guardarla en la bóved
 
 ## Seguridad
 
-La bóveda es un archivo cifrado con AES-256-GCM. Su clave está en el llavero del iPhone, que solo la entrega después de Face ID, Touch ID o el código, y nunca sale del dispositivo. La bóveda se bloquea a los cinco minutos de salir de la app y su contenido no aparece en el selector de apps. El respaldo se cifra con tu contraseña mediante PBKDF2 con 600 000 rondas.
+La bóveda es un archivo cifrado con AES-256-GCM. Su clave está en el llavero del iPhone, que solo la entrega después de Face ID, Touch ID o el código, y nunca sale del dispositivo. La bóveda se bloquea a los cinco minutos de salir de la app y su contenido no aparece en el selector de apps. El respaldo y la copia de Nextcloud se cifran con tu contraseña mediante PBKDF2 con 600 000 rondas, así que Nextcloud solo ve bytes cifrados.
 
-Tanatl se conecta solo a los servidores que agregues. No tiene anuncios, cuentas ni estadísticas.
+Tanatl se conecta solo a los servidores que agregues y, si lo activas, a tu Nextcloud. No tiene anuncios, cuentas ni estadísticas.
 
 ## Compilar
 
-No hace falta una Mac: el workflow **Tanatl para iPhone** compila el IPA en GitHub Actions y prueba la app en un iPhone simulado contra un servidor OpenSSH real.
+No hace falta una Mac: el workflow **Tanatl para iPhone** compila el IPA en GitHub Actions y prueba la app en un iPhone simulado contra un servidor OpenSSH real y una nube de prueba que responde como Nextcloud.
 
 En una Mac con Xcode 26 ejecuta `scripts/preparar-dependencias.sh <carpeta>` y compila con `-clonedSourcePackagesDirPath <carpeta>`. Ese script cambia el orden en que se piden las llaves del servidor, para que las huellas guardadas en Android también sirvan aquí.
 

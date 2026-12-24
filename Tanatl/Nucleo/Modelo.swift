@@ -273,20 +273,44 @@ enum VaultCodec {
         var tunnels: [Tunnel]?
         var hosts: [Host]?
         var accounts: [Server]?
+        // Only in the copy that devices share. Any field added from now on needs another version, because older apps would drop it.
+        var rev: String?
+        var seen: [String]?
     }
 
-    static func encode(_ content: VaultContent) throws -> Data {
+    static func encode(_ content: VaultContent) throws -> Data { try write(document(content)) }
+
+    static func encode(_ cloud: Cloud) throws -> Data {
+        var shared = document(cloud.content)
+        shared.rev = cloud.rev
+        shared.seen = cloud.seen
+        return try write(shared)
+    }
+
+    private static func write(_ document: Document) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        return try encoder.encode(Document(version: 1, keys: content.keys, snippets: content.snippets, tunnels: content.tunnels,
+        return try encoder.encode(document)
+    }
+
+    private static func document(_ content: VaultContent) -> Document {
+        Document(version: 1, keys: content.keys, snippets: content.snippets, tunnels: content.tunnels,
             hosts: content.hosts.sorted { $0.key < $1.key }.map {
                 Host(id: $0.key, group: $0.value.group, startup: $0.value.startup, persistent: $0.value.persistent, desktop: $0.value.desktop)
             },
-            accounts: content.servers))
+            accounts: content.servers)
     }
 
-    static func decode(_ data: Data) throws -> VaultContent {
+    static func decode(_ data: Data) throws -> VaultContent { try content(try JSONDecoder().decode(Document.self, from: data)) }
+
+    static func cloud(_ data: Data) throws -> Cloud {
         let document = try JSONDecoder().decode(Document.self, from: data)
+        guard let rev = document.rev, let seen = document.seen else { throw Problem("Dato no válido.") }
+        try need(seen.count <= SyncFile.history && (seen + [rev]).allSatisfy { (8...64).contains($0.utf16.count) })
+        return Cloud(content: try content(document), rev: rev, seen: seen)
+    }
+
+    private static func content(_ document: Document) throws -> VaultContent {
         try need(document.version == 1)
         var content = VaultContent()
         content.keys = try list(document.keys) { item in

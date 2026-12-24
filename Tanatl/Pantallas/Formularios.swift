@@ -3,14 +3,14 @@ import UniformTypeIdentifiers
 
 /// When a form closes with a password in it, iOS offers to save it outside of the vault, on top of the terminal. There is no setting
 /// for that, so every form empties its passwords first.
-@MainActor private func empty(_ secrets: [Binding<String>]) async {
+@MainActor func empty(_ secrets: [Binding<String>]) async {
     guard secrets.contains(where: { !$0.wrappedValue.isEmpty }) else { return }
     secrets.forEach { $0.wrappedValue = "" }
     try? await Task.sleep(for: .milliseconds(120))
 }
 
 /// The frame of every form: title, cancel, one main action and its error.
-private struct FormFrame<Fields: View>: View {
+struct FormFrame<Fields: View>: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
     var hint = ""
@@ -58,7 +58,7 @@ private struct FormFrame<Fields: View>: View {
 }
 
 /// A field with its name above, so the name stays visible after typing.
-private struct Field: View {
+struct Field: View {
     let name: String
     let example: String
     @Binding var text: String
@@ -79,7 +79,7 @@ private struct Field: View {
     }
 }
 
-private extension View {
+extension View {
     /// For addresses, users and commands, where a correction by the keyboard would be an error.
     func literal() -> some View { textInputAutocapitalization(.never).autocorrectionDisabled() }
 }
@@ -678,7 +678,7 @@ struct AboutScreen: View {
                     Image("Marca").resizable().scaledToFit().frame(width: 88, height: 88).accessibilityHidden(true)
                     Text("Tanatl para iPhone").font(.title3.bold()).foregroundStyle(Dvg.ivory)
                     Text("Versión \(version) (\(build))").foregroundStyle(Dvg.muted)
-                    Text("Se conecta solo a los servidores que agregues. No tiene anuncios ni envía datos a nadie más.")
+                    Text("Se conecta solo a los servidores que agregues y, si lo activas, a tu Nextcloud. No tiene anuncios ni envía datos a nadie más.")
                         .multilineTextAlignment(.center).foregroundStyle(Dvg.soft)
                     // One Text with the whole file would be slow to lay out.
                     LazyVStack(alignment: .leading, spacing: 10) {

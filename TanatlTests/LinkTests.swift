@@ -38,16 +38,17 @@ final class LinkTests: XCTestCase {
     }
 
     func testAComputerIsNotRepeated() throws {
-        let known = Server(id: "uno", label: "Mi laptop", address: "sftp://192.168.1.20", user: "ana", password: "x", fingerprint: "SHA256:a")
-        let other = Server(id: "dos", label: "Otra", address: "sftp://192.168.1.21", user: "eva", password: "x", fingerprint: "SHA256:a")
-        var content = VaultContent(hosts: ["uno": HostSettings(group: "Casa", startup: "ls")], servers: [other, known])
+        let home = "0b9c5a4e-0000-4000-8000-000000000001"
+        let known = Server(id: home, label: "Mi laptop", address: "sftp://192.168.1.20", user: "ana", password: "x", fingerprint: "SHA256:a")
+        let other = Server(id: "0b9c5a4e-0000-4000-8000-000000000002", label: "Otra", address: "sftp://192.168.1.21", user: "eva", password: "x", fingerprint: "SHA256:a")
+        var content = VaultContent(hosts: [home: HostSettings(group: "Casa", startup: "ls")], servers: [other, known])
         let key = try SshKey.create(name: "Llave de pc")
         let new = Server(label: "pc", address: "sftp://192.0.2.7", user: "ana", password: "", fingerprint: "SHA256:a", privateKey: key.text)
         let saved = LinkedPc(server: new, key: key, persistent: true, desktop: false).save(in: &content)
         XCTAssertEqual(content.servers.count, 2)
         XCTAssertEqual(content.servers[1], saved)
-        XCTAssertEqual([saved.id, saved.label, saved.address, saved.password, saved.privateKey], ["uno", "Mi laptop", "sftp://192.0.2.7", "", key.text])
-        XCTAssertEqual(content.host("uno"), HostSettings(group: "Casa", startup: "ls", persistent: true))
+        XCTAssertEqual([saved.id, saved.label, saved.address, saved.password, saved.privateKey], [home, "Mi laptop", "sftp://192.0.2.7", "", key.text])
+        XCTAssertEqual(content.host(home), HostSettings(group: "Casa", startup: "ls", persistent: true))
         XCTAssertEqual(content.keys, [key])
 
         var stranger = new

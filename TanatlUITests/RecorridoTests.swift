@@ -87,7 +87,19 @@ final class RecorridoTests: XCTestCase {
         shot("03-huella")
         tap("La huella coincide · Conectar")
         _ = find(server(), 25)
+        noPasswordOffer()
         return lab
+    }
+
+    /// iOS can show its own question some seconds after a form closes. It is a failure, but the rest of the test still says something.
+    private func noPasswordOffer(line: UInt = #line) {
+        let offer = app.staticTexts.matching(NSPredicate(format: "label IN {'Save Password?', '¿Guardar contraseña?'}")).firstMatch
+        guard offer.waitForExistence(timeout: 14) else { return }
+        shot("ofrece-guardar")
+        continueAfterFailure = true
+        XCTFail("iOS ofreció guardar la contraseña fuera de la bóveda", line: line)
+        continueAfterFailure = false
+        app.buttons.matching(NSPredicate(format: "label IN {'Not Now', 'Ahora no'}")).firstMatch.tap()
     }
 
     func testTerminal() throws {
@@ -206,6 +218,7 @@ final class RecorridoTests: XCTestCase {
         shot("13-restaurar")
         tap("Restaurar")
         _ = find(app.staticTexts["Agregado: 1 servidor, 0 llaves y 0 comandos"], 20)
+        noPasswordOffer()
         find(server()).tap()
         connected()
     }

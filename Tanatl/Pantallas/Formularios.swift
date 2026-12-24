@@ -1,6 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// When a form closes with a password in it, iOS offers to save it outside of the vault, on top of the terminal. There is no setting
+/// for that, so every form empties its passwords first.
+@MainActor private func empty(_ secrets: [Binding<String>]) async {
+    guard secrets.contains(where: { !$0.wrappedValue.isEmpty }) else { return }
+    secrets.forEach { $0.wrappedValue = "" }
+    try? await Task.sleep(for: .milliseconds(120))
+}
+
 /// The frame of every form: title, cancel, one main action and its error.
 private struct FormFrame<Fields: View>: View {
     @Environment(\.dismiss) private var dismiss
@@ -9,6 +17,7 @@ private struct FormFrame<Fields: View>: View {
     var button = "Guardar"
     @Binding var error: String?
     var working: String?
+    var secrets: [Binding<String>] = []
     let submit: () -> Void
     @ViewBuilder let fields: () -> Fields
 
@@ -28,14 +37,21 @@ private struct FormFrame<Fields: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") {
+                        Task {
+                            await empty(secrets)
+                            dismiss()
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     if working != nil { ProgressView() } else { Button(button, action: submit).fontWeight(.semibold) }
                 }
             }
             .disabled(working != nil)
         }
-        .interactiveDismissDisabled(working != nil)
+        .interactiveDismissDisabled(working != nil || secrets.contains { !$0.wrappedValue.isEmpty })
         .onChange(of: error) { _, now in if let now { UIAccessibility.post(notification: .announcement, argument: now) } }
         .overlay { if let working { Working(text: working) } }
     }
@@ -53,7 +69,7 @@ private struct Field: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.caption).foregroundStyle(Dvg.muted).accessibilityHidden(true)
             Group {
-                // This type keeps iOS from offering to save the password outside of the vault, on top of the terminal.
+                // This type keeps iOS from suggesting a password for a website.
                 if secret { SecureField(example, text: $text).textContentType(.oneTimeCode) }
                 else if mono { TextField(example, text: $text, axis: .vertical).font(.body.monospaced()).lineLimit(2...8) }
                 else { TextField(example, text: $text) }
@@ -105,7 +121,7 @@ struct ServerForm: View {
 
     var body: some View {
         FormFrame(title: original == nil ? "Agregar servidor" : "Editar servidor", button: original == nil ? "Conectar" : "Guardar",
-                  error: $error, working: working, submit: submit) {
+                  error: $error, working: working, secrets: [$password], submit: submit) {
             Section {
                 Field(name: "Dirección", example: "192.168.1.20 o equipo:2222", text: $address).literal().keyboardType(.URL)
                 Field(name: "Usuario", example: "Usuario del servidor", text: $user).literal()
@@ -165,6 +181,7 @@ struct ServerForm: View {
             do {
                 try await SshConnection.open(server).close()
                 try vault.change { $0.servers.put(server) }
+                await empty([$password])
                 done(original == nil ? "Servidor agregado" : "Servidor actualizado")
                 dismiss()
             } catch let host as UnknownHost {
@@ -286,7 +303,7 @@ struct ImportKeyForm: View {
     }
 
     var body: some View {
-        FormFrame(title: "Importar llave", error: $error, working: working, submit: save) {
+        FormFrame(title: "Importar llave", error: $error, working: working, secrets: [$phrase], submit: save) {
             Field(name: "Nombre", example: "Ej. Servidor de casa", text: $name)
             Field(name: "Frase de la llave · Opcional", example: "Frase de la llave", text: $phrase, secret: true)
         }
@@ -303,6 +320,7 @@ struct ImportKeyForm: View {
                 let line = try await Task.detached { try SshKey.read(source, phrase: secret).publicLine }.value
                 if vault.content.keys.contains(where: { $0.publicLine == line }) { throw Problem("Esta llave ya está en la bóveda.") }
                 try vault.change { $0.keys.append(VaultKey(name: title, publicLine: line, text: source, phrase: secret)) }
+                await empty([$phrase])
                 done("Llave guardada")
                 dismiss()
             } catch { self.error = SshConnection.message(error) }
@@ -453,16 +471,19 @@ struct BackupForm: View {
     var body: some View {
         FormFrame(title: "Respaldo cifrado",
                   hint: "Guarda un archivo con tus servidores, contraseñas, llaves y comandos. También sirve en Tanatl para Android. Quien tenga el archivo y esta contraseña podrá entrar a tus servidores. Tanatl no puede recuperarla.",
-                  error: $error, working: working, submit: save) {
+                  error: $error, working: working, secrets: [$first, $second], submit: save) {
             Field(name: "Contraseña del respaldo", example: "Al menos \(VaultBackup.minPassword) caracteres", text: $first, secret: true)
-            Field(name: "Repite la contraseña", example: "Contraseña del respaldo", text: $second, secret: true)
+            Field(name: "Repite la contraseña", example: "Escríbela otra vez", text: $second, secret: true)
         }
         .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), document: file,
                       contentType: .tanatlVault, defaultFilename: name) { result in
             switch result {
             case .success:
-                done("Respaldo guardado")
-                dismiss()
+                Task {
+                    await empty([$first, $second])
+                    done("Respaldo guardado")
+                    dismiss()
+                }
             case .failure: error = "No se pudo guardar el respaldo en esa ubicación."
             }
         }
@@ -495,7 +516,7 @@ struct RestoreForm: View {
 
     var body: some View {
         FormFrame(title: "Restaurar respaldo", hint: "\(name)\n\nSe agregará lo que falte. No se reemplaza nada de este iPhone.",
-                  button: "Restaurar", error: $error, working: working, submit: restore) {
+                  button: "Restaurar", error: $error, working: working, secrets: [$password], submit: restore) {
             Field(name: "Contraseña del respaldo", example: "Contraseña", text: $password, secret: true)
         }
     }
@@ -515,6 +536,7 @@ struct RestoreForm: View {
                 let servers = count(now.servers.count - before.servers.count, "servidor", "servidores")
                 let keys = count(now.keys.count - before.keys.count, "llave", "llaves")
                 let snippets = count(now.snippets.count - before.snippets.count, "comando", "comandos")
+                await empty([$password])
                 done("Agregado: \(servers), \(keys) y \(snippets)")
                 dismiss()
             } catch { self.error = SshConnection.message(error) }

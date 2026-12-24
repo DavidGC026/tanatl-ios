@@ -130,10 +130,13 @@ final class DesktopTests: XCTestCase {
         func events() -> [Substring] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n") }
         var kept: [String] = []
         let desktop = RemoteDesktop(server: lab.server, password: "") { kept.append($0) }
-        func answer() async throws { try await wait("la respuesta") { desktop.state != .searching } }
+        func answer(_ seconds: Double = 25) async throws { try await wait("la respuesta", seconds: seconds) { desktop.state != .searching } }
         desktop.view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        // This is the first test that connects. A simulator that just started once needed 26 seconds here and 4 in the next test.
+        let start = Date()
         desktop.connect()
-        try await answer()
+        try await answer(90)
+        print("Primera búsqueda del escritorio: \(Int(Date().timeIntervalSince(start))) s")
         // The Mac of the tests can share its own screen too.
         if case .several(let ports) = desktop.state {
             XCTAssertTrue(ports.contains(5903))

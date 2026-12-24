@@ -31,15 +31,28 @@ rostro=$!
 trap 'kill $rostro 2>/dev/null || true' EXIT
 
 # «if» conserva el resultado de xcodebuild. Con «|| true», PIPESTATUS sería siempre 0 y una falla parecería un éxito.
+probar() {
+  TEST_RUNNER_TANATL_LAB=/tmp/tanatl-lab xcodebuild test \
+    -project Tanatl.xcodeproj -scheme Tanatl -destination "id=$simulador" -only-testing:"$grupo" \
+    -clonedSourcePackagesDirPath "$paquetes" -disableAutomaticPackageResolution -skipPackagePluginValidation \
+    -derivedDataPath "$resultados/compilacion" -resultBundlePath "$resultados/pruebas.xcresult" \
+    -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+    COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$resultados/registro.txt" |
+    { grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|Primera búsqueda|\*\* TEST" || true; }
+}
 estado=0
-if TEST_RUNNER_TANATL_LAB=/tmp/tanatl-lab xcodebuild test \
-  -project Tanatl.xcodeproj -scheme Tanatl -destination "id=$simulador" -only-testing:"$grupo" \
-  -clonedSourcePackagesDirPath "$paquetes" -disableAutomaticPackageResolution -skipPackagePluginValidation \
-  -derivedDataPath "$resultados/compilacion" -resultBundlePath "$resultados/pruebas.xcresult" \
-  -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
-  COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$resultados/registro.txt" |
-  { grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|\*\* TEST" || true; }
-then :; else estado=1; fi
+if probar; then :; else estado=1; fi
+# A veces el simulador no alcanza a abrir las pruebas. Solo se repite si no empezó ninguna: una prueba que falla no se repite.
+if ((estado)) && grep -q "Simulator device failed to launch" "$resultados/registro.txt" &&
+  ! grep -qE "Test Case .* started" "$resultados/registro.txt"; then
+  echo "El simulador no abrió las pruebas. Se intenta una vez más."
+  mv "$resultados/registro.txt" "$resultados/registro-sin-abrir.txt"
+  rm -rf "$resultados/pruebas.xcresult"
+  xcrun simctl bootstatus "$simulador" -b >/dev/null
+  sleep 30
+  estado=0
+  if probar; then :; else estado=1; fi
+fi
 grep -q "\*\* TEST SUCCEEDED \*\*" "$resultados/registro.txt" || estado=1
 # Sin el servidor de prueba, las pruebas de SSH se omiten. Aquí eso también es una falla.
 if grep -qE "Test Case.* skipped" "$resultados/registro.txt"; then echo "Se omitieron pruebas." >&2; estado=1; fi

@@ -9,7 +9,7 @@ Tus servidores SSH en el iPhone, dentro de una bóveda que se abre con Face ID. 
 - **Servidores** con contraseña o llave, grupos y un comando que se escribe al conectar.
 - **Terminal** con pestañas, teclas Esc, Tab, Ctrl, Alt y flechas, y colores y programas de pantalla completa.
 - **Sesión persistente.** Tu trabajo sigue en el servidor aunque se corte la conexión, y Tanatl vuelve a él por su cuenta.
-- **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en el servidor desde la app.
+- **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en el servidor desde la app. También puedes pegar la llave pública de otra computadora y autorizarla en un servidor.
 - **Comandos** guardados, que se escriben o se ejecutan al tocarlos.
 - **Huellas** de cada servidor. Si una cambia, Tanatl bloquea la conexión.
 - **Respaldo cifrado** `.tanatlvault`, compatible en los dos sentidos con Tanatl para Android.

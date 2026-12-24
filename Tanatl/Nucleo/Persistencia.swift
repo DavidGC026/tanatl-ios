@@ -51,6 +51,8 @@ enum Tmux {
 
     /// A command that opens its own tmux or screen would put one inside the other.
     static func opensAnother(_ command: String) -> Bool {
-        command.split(whereSeparator: \.isWhitespace).prefix(2).contains { ["tmux", "screen", "byobu", "zellij"].contains($0) }
+        let words = command.split(whereSeparator: \.isWhitespace)
+        let program = words.first == "exec" ? words.dropFirst().first : words.first
+        return ["tmux", "screen", "byobu", "zellij"].contains(String(program ?? ""))
     }
 }

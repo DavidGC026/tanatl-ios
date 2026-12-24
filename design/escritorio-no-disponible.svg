@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Escritorio no disponible</title>
+  <desc>El monitor en reposo indica que el equipo no comparte su pantalla.</desc>
+  <defs>
+    <linearGradient id="nd-body" x1="15" y1="13" x2="49" y2="55" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C7353E"/><stop offset="1" stop-color="#A61B24"/>
+    </linearGradient>
+    <linearGradient id="nd-gold" x1="16" y1="20" x2="47" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7C66A"/><stop offset="1" stop-color="#A66A18"/>
+    </linearGradient>
+  </defs>
+  <g opacity=".76">
+    <rect x="7" y="11" width="53" height="38" rx="6" fill="#100E0E" opacity=".25"/>
+    <path d="M28 44h8v10h-8z" fill="#A61B24"/>
+    <path d="M20 54h24" stroke="url(#nd-body)" stroke-width="4" stroke-linecap="round"/>
+    <rect x="5" y="8" width="54" height="38" rx="6" fill="url(#nd-body)"/>
+    <path d="M12 9h40" stroke="#FFF7E6" opacity=".25" stroke-linecap="round"/>
+    <rect x="10" y="13" width="44" height="27" rx="2.5" fill="#221D1C"/>
+    <rect x="10" y="13" width="44" height="27" rx="2.5" fill="url(#nd-gold)" opacity=".09"/>
+    <path d="M13 14h38" stroke="#FFF7E6" opacity=".25" stroke-linecap="round"/>
+  </g>
+  <path d="M28 43h8" stroke="#E7C66A" stroke-width="2" stroke-linecap="round" opacity=".95"/>
+</svg>

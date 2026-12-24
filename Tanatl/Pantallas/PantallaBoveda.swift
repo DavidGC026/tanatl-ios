@@ -21,7 +21,7 @@ struct BackupFile: Identifiable {
 
 enum VaultSheet: Identifiable {
     case server(Server?), settings(Server), newKey, importKey(text: String, name: String), renameKey(VaultKey), snippet(Snippet?)
-    case install(VaultKey), backup, restore(data: Data, name: String), about
+    case install(VaultKey), authorize(Server?, String), backup, restore(data: Data, name: String), about
 
     var id: String {
         switch self {
@@ -32,6 +32,7 @@ enum VaultSheet: Identifiable {
         case .renameKey: return "renameKey"
         case .snippet: return "snippet"
         case .install: return "install"
+        case .authorize: return "authorize"
         case .backup: return "backup"
         case .restore: return "restore"
         case .about: return "about"
@@ -116,24 +117,26 @@ struct VaultScreen: View {
         .padding(.top, 4)
     }
 
+    /// The four of them always fit, so none stays hidden outside of the screen.
     private var sections: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(VaultSection.allCases) { item in
-                        let on = item == section
-                        Button {
-                            section = item
-                            withAnimation { reader.scrollTo(item) }
-                        } label: { Label(item.rawValue, systemImage: item.icon).font(.subheadline.weight(.semibold)) }
-                            .buttonStyle(PillStyle(tint: on ? Dvg.gold : Dvg.soft, fill: on ? Dvg.wine : Dvg.card))
-                            .accessibilityAddTraits(on ? .isSelected : [])
-                            .id(item)
+        HStack(spacing: 6) {
+            ForEach(VaultSection.allCases) { item in
+                let on = item == section
+                Button { section = item } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: item.icon).font(.system(size: 17, weight: .medium)).frame(height: 20).accessibilityHidden(true)
+                        Text(item.rawValue).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     }
+                    .foregroundStyle(on ? Dvg.gold : Dvg.soft)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(on ? Dvg.wine : Dvg.card, in: RoundedRectangle(cornerRadius: 12))
                 }
-                .padding(.horizontal, 12)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 12)
     }
 
     private func empty(_ text: String) -> some View {
@@ -164,6 +167,7 @@ struct VaultScreen: View {
                 Tile(icon: "server.rack", title: server.label, detail: detail(server)) { open(server) } options: {
                     Button { open(server) } label: { Label("Abrir terminal", systemImage: "terminal") }
                     Button { sheet = .settings(server) } label: { Label("Ajustes de la terminal", systemImage: "slider.horizontal.3") }
+                    Button { sheet = .authorize(server, "") } label: { Label("Autorizar otra computadora", systemImage: "laptopcomputer") }
                     Button { sheet = .server(server) } label: { Label("Editar servidor", systemImage: "pencil") }
                     Button { copy(server) } label: { Label("Copiar dirección", systemImage: "doc.on.doc") }
                     Button(role: .destructive) { remove(server) } label: { Label("Eliminar", systemImage: "trash") }
@@ -229,8 +233,18 @@ struct VaultScreen: View {
     }
 
     private func pasteKey() {
-        guard let text = UIPasteboard.general.string, SshKey.looksPrivate(text) else { return say("Copia primero la llave privada completa.") }
-        sheet = .importKey(text: text, name: "Llave pegada")
+        guard let text = UIPasteboard.general.string, SshKey.looksPrivate(text) || PublicSshKey.looksPublic(text) else {
+            return say("Copia primero la llave completa.")
+        }
+        addKey(text, name: "Llave pegada")
+    }
+
+    /// A public key belongs to another computer, so it goes to a server and not to the vault.
+    private func addKey(_ text: String, name: String) {
+        if !PublicSshKey.looksPublic(text) { sheet = .importKey(text: text, name: name) }
+        else if vault.content.servers.isEmpty {
+            ask = Ask(title: "Falta un servidor", text: "Esa es la llave pública de otra computadora. Agrega primero el servidor al que debe entrar.")
+        } else { sheet = .authorize(nil, text) }
     }
 
     // MARK: Commands
@@ -305,8 +319,8 @@ struct VaultScreen: View {
             switch kind {
             case .backup: sheet = .restore(data: data, name: url.lastPathComponent)
             case .key:
-                guard let text = String(data: data, encoding: .utf8) else { throw Problem("El archivo no contiene una llave privada SSH.") }
-                sheet = .importKey(text: text, name: url.deletingPathExtension().lastPathComponent)
+                guard let text = String(data: data, encoding: .utf8) else { throw Problem("El archivo no contiene una llave SSH.") }
+                addKey(text, name: url.deletingPathExtension().lastPathComponent)
             }
         } catch {
             ask = Ask(title: "No se pudo abrir", text: (error as? Problem)?.text ?? "No se pudo leer el archivo.")
@@ -369,6 +383,7 @@ struct VaultScreen: View {
         case .renameKey(let key): RenameKeyForm(key: key, done: say)
         case .snippet(let item): SnippetForm(original: item, done: say)
         case .install(let key): InstallForm(key: key, done: say)
+        case .authorize(let server, let text): AuthorizeForm(server: server, text: text, done: say)
         case .backup: BackupForm(done: say)
         case .restore(let data, let name): RestoreForm(data: data, name: name, done: say)
         case .about: AboutScreen()

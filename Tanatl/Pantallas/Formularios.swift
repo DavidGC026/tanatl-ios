@@ -413,6 +413,74 @@ struct InstallForm: View {
     }
 }
 
+/// Lets another computer enter a server with its own key.
+struct AuthorizeForm: View {
+    @EnvironmentObject private var vault: Vault
+    @Environment(\.dismiss) private var dismiss
+    let done: (String) -> Void
+    private let fixed: Bool
+    @State private var target: String
+    @State private var text: String
+    @State private var error: String?
+    @State private var working: String?
+
+    init(server: Server?, text: String, done: @escaping (String) -> Void) {
+        self.done = done
+        fixed = server != nil
+        _target = State(initialValue: server?.id ?? "")
+        _text = State(initialValue: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private var server: Server? { vault.content.servers.first { $0.id == target } }
+
+    var body: some View {
+        FormFrame(title: "Autorizar otra computadora",
+                  hint: "Pega la llave pública de esa computadora, el archivo que termina en .pub. Podrá abrir terminales y ver archivos"
+                    + (server.map { " en «\($0.label)» como \($0.user)." } ?? "."),
+                  button: "Autorizar", error: $error, working: working, submit: authorize) {
+            if !fixed { Picker("Servidor", selection: $target) { ForEach(vault.content.servers) { Text($0.label).tag($0.id) } } }
+            Field(name: "Llave pública", example: "ssh-ed25519 AAAA… mi-laptop", text: $text, mono: true).literal()
+            if let key = try? PublicSshKey(text) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text((key.comment.isEmpty ? "Sin nombre" : key.comment) + "  ·  " + key.type).font(.subheadline.weight(.semibold))
+                    Text(key.fingerprint).font(.footnote.monospaced()).foregroundStyle(Dvg.soft).textSelection(.enabled)
+                    Text("Para quitar el acceso, borra su línea de ~/.ssh/authorized_keys.").font(.caption).foregroundStyle(Dvg.muted)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("huella")
+            } else {
+                PasteButton(payloadType: String.self) { items in
+                    let found = items.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    Task { @MainActor in text = found }
+                }
+                .tint(Dvg.wine)
+            }
+        }
+        .onAppear { if target.isEmpty { target = vault.content.servers.first?.id ?? "" } }
+    }
+
+    private func authorize() {
+        guard let server else { return dismiss() }
+        error = nil
+        do {
+            let script = try installScript(try PublicSshKey(text).line)
+            working = "Agregando la llave…"
+            Task {
+                defer { working = nil }
+                do {
+                    let connection = try await SshConnection.open(server)
+                    defer { connection.close() }
+                    guard try await connection.run(script) == 0 else {
+                        throw Problem("El servidor no permitió guardar la llave en ~/.ssh/authorized_keys.")
+                    }
+                    done("Llave agregada a \(server.label)")
+                    dismiss()
+                } catch { self.error = SshConnection.message(error) }
+            }
+        } catch { self.error = SshConnection.message(error) }
+    }
+}
+
 // MARK: Commands
 
 struct SnippetForm: View {

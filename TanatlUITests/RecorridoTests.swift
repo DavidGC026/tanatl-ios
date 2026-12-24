@@ -178,6 +178,15 @@ final class RecorridoTests: XCTestCase {
 
     func testLlavesYComandos() throws {
         _ = try prepare()
+        tap("Opciones de Servidor de prueba")
+        tap("Autorizar otra computadora")
+        fill("Llave pública", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ5qrD3ppe+27LmaY6Il1wpwmkWekJcLH5Fn0tRkfZRM laptop")
+        let print = app.descendants(matching: .any)["huella"].firstMatch
+        XCTAssertTrue(find(print).label.contains("laptop  ·  Ed25519"), print.label)
+        shot("19-autorizar")
+        tap("Autorizar")
+        _ = find(app.staticTexts["Llave agregada a Servidor de prueba"], 25)
+
         tap("Llaves")
         tap("Crear una llave")
         tap("Crear")
@@ -241,8 +250,8 @@ final class RecorridoTests: XCTestCase {
         fill("Repite la contraseña", password, secret: true)
         tap("Guardar")
 
-        // The screens of Files belong to iOS and use the language of the simulator.
-        tapFront("label IN {'Save', 'Guardar', 'Export', 'Exportar'}", shot: "11-guardar-respaldo")
+        // The screens of Files belong to iOS and use the language of the simulator, which is English.
+        tapInFiles("label == 'Save'", shot: "11-guardar-respaldo")
         _ = find(app.staticTexts["Respaldo guardado"], 20)
 
         tap("Opciones de Servidor de prueba")
@@ -251,7 +260,7 @@ final class RecorridoTests: XCTestCase {
         _ = find(app.staticTexts["Servidor eliminado"])
         tap("Más opciones")
         tap("Restaurar respaldo")
-        tapFront("label BEGINSWITH 'Tanatl-boveda'", in: app.cells, shot: "12-elegir-respaldo")
+        tapInFiles("label BEGINSWITH 'Tanatl-boveda'", in: app.cells, shot: "12-elegir-respaldo")
         fill("Contraseña del respaldo", "no es la contraseña", secret: true)
         tap("Restaurar")
         XCTAssertTrue(find(app.descendants(matching: .any)["error"].firstMatch, 20).label.contains("La contraseña no es correcta"))
@@ -265,16 +274,11 @@ final class RecorridoTests: XCTestCase {
         connected()
     }
 
-    /// The form behind the screens of Files has buttons with the same names, but they cannot be touched.
-    private func tapFront(_ format: String, in query: XCUIElementQuery? = nil, shot name: String, line: UInt = #line) {
-        let found = (query ?? app.buttons).matching(NSPredicate(format: format))
-        RunLoop.current.run(until: Date().addingTimeInterval(4))
+    /// Files runs in another process. XCTest sees its buttons but does not know that they can be touched, so this uses their place.
+    private func tapInFiles(_ format: String, in query: XCUIElementQuery? = nil, shot name: String, line: UInt = #line) {
+        let item = find((query ?? app.buttons).matching(NSPredicate(format: format)).firstMatch, 30, line: line)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
         shot(name)
-        let end = Date().addingTimeInterval(20)
-        while Date() < end {
-            if let item = found.allElementsBoundByIndex.last(where: \.isHittable) { return item.tap() }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        }
-        XCTFail("Falta \(format)", line: line)
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 }

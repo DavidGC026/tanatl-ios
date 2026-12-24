@@ -107,6 +107,35 @@ final class SshTests: XCTestCase {
         try await SshConnection.open(server).close()
     }
 
+    func testAuthorizesAnotherComputer() async throws {
+        let (lab, _) = try Lab.open()
+        let laptop = try SshKey.create(name: "sin usar")
+        let key = try PublicSshKey("\u{FEFF}\(laptop.publicLine)  mi 'laptop'; rm \r\n")
+        XCTAssertEqual(key.type, "Ed25519")
+        XCTAssertEqual(key.line, "\(laptop.publicLine) mi-laptop-rm")
+        XCTAssertEqual(key.fingerprint.count, 50)
+        let connection = try await SshConnection.open(lab.server)
+        let status = try await connection.run(try installScript(key.line))
+        connection.close()
+        XCTAssertEqual(status, 0)
+        var other = lab.server
+        other.privateKey = laptop.text
+        other.password = ""
+        try await SshConnection.open(other).close()
+
+        func refused(_ text: String) -> String {
+            do { _ = try PublicSshKey(text); return "aceptada" } catch { return (error as? Problem)?.text ?? "\(error)" }
+        }
+        let line = laptop.publicLine
+        XCTAssertTrue(refused(laptop.text).contains("privada"))
+        XCTAssertTrue(refused(String(line.dropLast(12))).contains("incompleta"))
+        XCTAssertTrue(refused("\(line.prefix(40))\n\(line.dropFirst(40))").contains("una sola línea"))
+        XCTAssertTrue(refused("command=\"id\" \(line)").contains("una sola línea"))
+        XCTAssertTrue(refused("\(line)\n\(line)").contains("varias"))
+        XCTAssertTrue(PublicSshKey.looksPublic(" \(line)"))
+        XCTAssertFalse(PublicSshKey.looksPublic(laptop.text))
+    }
+
     @MainActor private func wait(_ what: String, seconds: Double = 20, _ ready: () -> Bool) async throws {
         let end = Date().addingTimeInterval(seconds)
         while !ready() {

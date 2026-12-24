@@ -11,6 +11,9 @@ frase=$(openssl rand -hex 8)
 echo "::add-mask::$clave"
 echo "::add-mask::$frase"
 mkdir -p "$lab/llaves" "$lab/salida"
+# Las sesiones persistentes necesitan tmux en el servidor.
+command -v tmux >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet tmux >/dev/null
+tmux -V
 chmod 1777 "$lab/salida"
 
 sudo sysadminctl -addUser "$usuario" -password "$clave" -shell /bin/zsh 2>/dev/null
@@ -51,7 +54,7 @@ sudo /usr/sbin/sshd -t -f "$lab/sshd_config"
 sudo /usr/sbin/sshd -f "$lab/sshd_config" -E "$lab/sshd.log"
 huella() { ssh-keygen -lf "$lab/host_$1.pub" | awk '{ print $2 }'; }
 cat > "$lab/datos.json" <<FIN
-{ "puerto": 2222, "usuario": "$usuario", "clave": "$clave", "frase": "$frase", "ecdsa": "$(huella ecdsa)", "ed25519": "$(huella ed25519)" }
+{ "puerto": 2222, "usuario": "$usuario", "clave": "$clave", "frase": "$frase", "ecdsa": "$(huella ecdsa)", "ed25519": "$(huella ed25519)", "tmux": "$(command -v tmux)" }
 FIN
 ssh-keyscan -T 5 -p 2222 127.0.0.1 2>/dev/null | wc -l | awk '{ exit !($1 >= 2) }'
 

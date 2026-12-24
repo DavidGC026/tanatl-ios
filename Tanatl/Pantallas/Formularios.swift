@@ -228,23 +228,33 @@ struct SettingsForm: View {
     let done: (String) -> Void
     @State private var group = ""
     @State private var startup = ""
+    @State private var persistent = false
     @State private var error: String?
 
     private var groups: [String] { Array(Set(vault.content.hosts.values.map(\.group)).subtracting([""]).sorted().prefix(6)) }
 
     var body: some View {
-        FormFrame(title: server.label,
-                  hint: "El comando se escribe solo cada vez que se abre la terminal. Con tmux, tu trabajo sigue en el servidor aunque iOS corte la conexión.",
-                  error: $error, submit: save) {
+        FormFrame(title: server.label, error: $error, submit: save) {
+            Section {
+                Toggle("Sesión persistente", isOn: $persistent)
+            } footer: {
+                Text("Tu trabajo sigue en el servidor aunque se corte la conexión, y Tanatl vuelve a él por su cuenta. Necesita tmux en el servidor.")
+            }
             Section {
                 Field(name: "Grupo · Opcional", example: "Ej. Casa", text: $group)
                 ForEach(groups, id: \.self) { name in Button { group = name } label: { Label(name, systemImage: "folder").foregroundStyle(Dvg.soft) } }
             }
-            Section { Field(name: "Comando al conectar · Opcional", example: "tmux new -A -s tanatl", text: $startup, mono: true).literal() }
+            Section {
+                Field(name: "Comando al conectar · Opcional", example: "Ej. cd proyecto && git status", text: $startup, mono: true).literal()
+            } footer: {
+                Text(persistent ? "Se escribe solo al crear la sesión, no al volver a ella." : "Se escribe solo cada vez que se abre la terminal.")
+            }
         }
         .onAppear {
-            group = vault.content.host(server.id).group
-            startup = vault.content.host(server.id).startup
+            let settings = vault.content.host(server.id)
+            group = settings.group
+            startup = settings.startup
+            persistent = settings.persistent
         }
     }
 
@@ -253,7 +263,7 @@ struct SettingsForm: View {
             let name = group.trimmingCharacters(in: .whitespacesAndNewlines)
             guard isPlain(name, max: Limit.name) else { throw Problem("Usa un grupo de hasta \(Limit.name) caracteres.") }
             let command = try checkedCommand(startup.trimmingCharacters(in: .whitespacesAndNewlines))
-            try vault.change { $0.hosts[server.id] = HostSettings(group: name, startup: command) }
+            try vault.change { $0.hosts[server.id] = HostSettings(group: name, startup: command, persistent: persistent) }
             done("Servidor actualizado")
             dismiss()
         } catch { self.error = SshConnection.message(error) }

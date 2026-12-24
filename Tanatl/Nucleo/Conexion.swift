@@ -19,27 +19,27 @@ final class SshConnection: @unchecked Sendable {
         self.watcher = watcher
     }
 
-    static func open(_ server: Server) async throws -> SshConnection {
+    /// A `watchful` connection notices in about thirty seconds that the network was lost, so that something can return to it.
+    static func open(_ server: Server, watchful: Bool = false) async throws -> SshConnection {
         let place = try SshAddress(server.address)
         let access: Access = server.privateKey.isEmpty ? .password(server.password)
             : .key(try await Task.detached { try SshKey.read(server.privateKey, phrase: server.password).key }.value)
-        do { return try await open(server, place, access) } catch {
+        do { return try await open(server, place, access, watchful) } catch {
             guard place.isLocal, isUnreachable(error) else { throw readable(error, place) }
             // The first connection to the local network fails while iOS shows its permission question.
             await answeredPermission()
-            do { return try await open(server, place, access) } catch { throw readable(error, place) }
+            do { return try await open(server, place, access, watchful) } catch { throw readable(error, place) }
         }
     }
 
-    private static func open(_ server: Server, _ place: SshAddress, _ access: Access) async throws -> SshConnection {
+    private static func open(_ server: Server, _ place: SshAddress, _ access: Access, _ watchful: Bool) async throws -> SshConnection {
         let watcher = Watcher()
         let saved = server.fingerprint, user = server.user
-        let channel = try await NIOTSConnectionBootstrap(group: NIOTSEventLoopGroup.singleton)
+        var bootstrap = NIOTSConnectionBootstrap(group: NIOTSEventLoopGroup.singleton)
             .connectTimeout(.seconds(12))
             .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
             .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
             .channelOption(ChannelOptions.socket(SocketOptionLevel(SOL_SOCKET), SO_KEEPALIVE), value: 1)
-            .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_KEEPALIVE), value: 20)
             .channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
                     var settings = SSHClientConfiguration(userAuthDelegate: Login(user: user, access: access),
@@ -50,7 +50,11 @@ final class SshConnection: @unchecked Sendable {
                     try channel.pipeline.syncOperations.addHandlers([ssh, watcher])
                 }
             }
-            .connect(host: place.host, port: place.port).get()
+        let pace = watchful ? [(TCP_KEEPALIVE, 10), (TCP_KEEPINTVL, 5), (TCP_KEEPCNT, 4), (TCP_RXT_CONNDROPTIME, 30)] : [(TCP_KEEPALIVE, 20)]
+        for (name, value) in pace {
+            bootstrap = bootstrap.channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), name), value: CInt(value))
+        }
+        let channel = try await bootstrap.connect(host: place.host, port: place.port).get()
         let connection = SshConnection(channel: channel, watcher: watcher)
         do {
             // The server accepts a session only after the login.
@@ -81,14 +85,26 @@ final class SshConnection: @unchecked Sendable {
         return try await promise.futureResult.flatMapErrorThrowing { throw watcher.error ?? $0 }.get()
     }
 
-    /// `received` and `ended` run on the main thread. The server slows down when the screen cannot keep up.
-    func shell(columns: Int, rows: Int, received: @escaping @MainActor ([UInt8]) -> Void,
+    /// Closes the connection when the server does not answer soon. An iPhone that wakes up can keep one that is already dead.
+    func check() {
+        let channel = self.channel
+        let limit = channel.eventLoop.scheduleTask(in: .seconds(6)) { channel.close(promise: nil) }
+        Task {
+            let probe = try? await session { _ in }
+            limit.cancel()
+            probe?.close(promise: nil)
+        }
+    }
+
+    /// Opens a terminal with the login shell or with `command`. `received` and `ended` run on the main thread.
+    /// The server slows down when the screen cannot keep up.
+    func shell(columns: Int, rows: Int, command: String? = nil, received: @escaping @MainActor ([UInt8]) -> Void,
                ended: @escaping @MainActor (String?) -> Void) async throws -> SshShell {
         let ready = channel.eventLoop.makePromise(of: Void.self)
         let child: Channel
         do {
             child = try await session { child in
-                let handler = ShellHandler(columns: columns, rows: rows, ready: ready, received: received, ended: ended)
+                let handler = ShellHandler(columns: columns, rows: rows, command: command, ready: ready, received: received, ended: ended)
                 try child.pipeline.syncOperations.addHandler(handler)
                 child.setOption(ChannelOptions.autoRead, value: false).whenFailure { child.pipeline.fireErrorCaught($0) }
             }
@@ -149,10 +165,14 @@ final class SshConnection: @unchecked Sendable {
     private static func readable(_ error: Error, _ place: SshAddress) -> Error {
         if error is Problem || error is UnknownHost { return error }
         if place.isLocal, isUnreachable(error) {
-            return Problem("No se encontró el servidor en tu red. Revisa la dirección, el Wi-Fi y que Tanatl esté activo en Ajustes → Privacidad y seguridad → Red local.")
+            return Problem("No se encontró el servidor en tu red. Revisa la dirección, el Wi-Fi y que Tanatl esté activo en Ajustes → Privacidad y seguridad → Red local.", passing: true)
         }
-        return Problem(message(error))
+        let type = (error as? NIOSSHError)?.type
+        return Problem(message(error), passing: type != .keyExchangeNegotiationFailure && type != .invalidExchangeHashSignature)
     }
+
+    /// Whether it is worth trying again without asking.
+    static func isPassing(_ error: Error) -> Bool { error is UnknownHost ? false : (error as? Problem)?.passing ?? true }
 
     static func message(_ error: Error) -> String {
         if let problem = error as? Problem { return problem.text }
@@ -243,7 +263,7 @@ private final class Watcher: ChannelInboundHandler, @unchecked Sendable {
     func handlerAdded(context: ChannelHandlerContext) {
         let channel = context.channel
         limit = context.eventLoop.scheduleTask(in: .seconds(40)) { [weak self] in
-            self?.error = self?.error ?? Problem("El servidor tardó demasiado en responder.")
+            self?.error = self?.error ?? Problem("El servidor tardó demasiado en responder.", passing: true)
             channel.close(promise: nil)
         }
     }
@@ -279,7 +299,7 @@ final class SshShell: @unchecked Sendable {
 
 private final class ShellHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = SSHChannelData
-    private let columns: Int, rows: Int
+    private let columns: Int, rows: Int, command: String?
     private var ready: EventLoopPromise<Void>?
     private let received: @MainActor ([UInt8]) -> Void
     private let ended: @MainActor (String?) -> Void
@@ -288,10 +308,11 @@ private final class ShellHandler: ChannelInboundHandler, @unchecked Sendable {
     private var normal = false
     private var pending: [UInt8] = []
 
-    init(columns: Int, rows: Int, ready: EventLoopPromise<Void>, received: @escaping @MainActor ([UInt8]) -> Void,
+    init(columns: Int, rows: Int, command: String?, ready: EventLoopPromise<Void>, received: @escaping @MainActor ([UInt8]) -> Void,
          ended: @escaping @MainActor (String?) -> Void) {
         self.columns = columns
         self.rows = rows
+        self.command = command
         self.ready = ready
         self.received = received
         self.ended = ended
@@ -301,7 +322,8 @@ private final class ShellHandler: ChannelInboundHandler, @unchecked Sendable {
         context.triggerUserOutboundEvent(SSHChannelRequestEvent.PseudoTerminalRequest(wantReply: true, term: "xterm-256color",
             terminalCharacterWidth: columns, terminalRowHeight: rows, terminalPixelWidth: 0, terminalPixelHeight: 0,
             terminalModes: SSHTerminalModes([:])), promise: nil)
-        context.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true), promise: nil)
+        if let command { context.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true), promise: nil) }
+        else { context.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true), promise: nil) }
         context.fireChannelActive()
         context.read()
     }
@@ -350,7 +372,7 @@ private final class ShellHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        finish(Problem("El servidor cerró la terminal al abrirla."))
+        finish(Problem("El servidor cerró la terminal al abrirla.", passing: true))
         let reason = normal ? nil : "Se perdió la conexión con el servidor."
         let ended = self.ended
         if opened { DispatchQueue.main.async { MainActor.assumeIsolated { ended(reason) } } }
@@ -402,7 +424,7 @@ private final class ScriptHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        finish(.failure(Problem("El servidor cerró la conexión antes de terminar.")))
+        finish(.failure(Problem("El servidor cerró la conexión antes de terminar.", passing: true)))
         context.fireChannelInactive()
     }
 

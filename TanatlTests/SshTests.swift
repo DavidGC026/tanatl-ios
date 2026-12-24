@@ -4,7 +4,7 @@ import XCTest
 
 /// The data of scripts/laboratorio.sh, which starts a real OpenSSH server.
 struct Lab: Decodable {
-    let puerto: Int, usuario: String, clave: String, frase: String, ecdsa: String, ed25519: String
+    let puerto: Int, usuario: String, clave: String, frase: String, ecdsa: String, ed25519: String, tmux: String
 
     static func open() throws -> (Lab, URL) {
         guard let path = ProcessInfo.processInfo.environment["TANATL_LAB"] else { throw XCTSkip("Necesita scripts/laboratorio.sh") }
@@ -142,7 +142,7 @@ final class SshTests: XCTestCase {
 
     @MainActor func testSessionReconnects() async throws {
         let (lab, _) = try Lab.open()
-        let session = TerminalSession(server: lab.server, startup: "echo inicio-$((3+4))")
+        let session = TerminalSession(server: lab.server, settings: HostSettings(startup: "echo inicio-$((3+4))"))
         func screen() -> String { String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self) }
         session.connect()
         try await wait("primera conexión") { session.state == .open && screen().contains("inicio-7") }
@@ -159,5 +159,142 @@ final class SshTests: XCTestCase {
         try await wait("cierre normal") { session.state == .ended }
         XCTAssertNil(session.failure)
         session.close()
+    }
+
+    // MARK: Persistent sessions
+
+    /// Runs something on the server from another connection, as a person would from a computer.
+    private func outside(_ lab: Lab, _ script: String) async throws -> Int {
+        let connection = try await SshConnection.open(lab.server)
+        defer { connection.close() }
+        return try await connection.run("PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\n\(script)\n")
+    }
+
+    /// The process of the server that holds the connection of a tab. Without it, the network is lost for that tab.
+    private func signal(_ signal: String, _ name: String) -> String {
+        "kill -\(signal) $(ps -o ppid= -p $(tmux list-clients -t '=\(name)' -F '#{client_pid}' | head -n 1))"
+    }
+
+    @MainActor private func screen(_ session: TerminalSession) -> String {
+        String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self)
+    }
+
+    @MainActor private func enter(_ session: TerminalSession, _ text: String) {
+        session.insert(text)
+        session.send("\r")
+    }
+
+    @MainActor func testPersistentSession() async throws {
+        let (lab, folder) = try Lab.open()
+        _ = try await outside(lab, "tmux kill-server")
+        let file = folder.appendingPathComponent("salida/inicios")
+        func starts() -> Int { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        let first = TerminalSession(server: lab.server, settings: HostSettings(startup: "echo inicio >> \(file.path)", persistent: true))
+        let second = TerminalSession(server: lab.server, settings: HostSettings(startup: "tmux new -A -s otra", persistent: true), number: 2)
+        defer {
+            first.close()
+            second.close()
+        }
+        first.connect()
+        second.connect()
+        try await wait("sesiones abiertas") { first.state == .open && second.state == .open }
+        XCTAssertTrue(first.safe)
+        XCTAssertNil(first.advice)
+        try await wait("comando al conectar") { starts() == 1 }
+
+        // Each tab has its own session.
+        enter(first, "trabajo=$((40+2))")
+        enter(first, "echo listo-$trabajo")
+        try await wait("trabajo") { self.screen(first).contains("listo-42") }
+        enter(second, "echo \"otra-<$trabajo>\"")
+        try await wait("segunda sesión") { self.screen(second).contains("otra-<>") }
+
+        // The network is lost. The tab returns on its own to the same shell and does not repeat the command.
+        var status = try await outside(lab, signal("KILL", "tanatl"))
+        XCTAssertEqual(status, 0)
+        try await wait("corte") { first.retrying }
+        XCTAssertTrue(first.live)
+        try await wait("regreso") { first.state == .open && !first.retrying }
+        enter(first, "echo sigue-$trabajo")
+        try await wait("mismo trabajo") { self.screen(first).contains("sigue-42") }
+        XCTAssertNil(first.advice)
+        XCTAssertEqual(second.state, .open)
+
+        // The iPhone wakes up with a connection that nobody answers.
+        status = try await outside(lab, signal("STOP", "tanatl"))
+        XCTAssertEqual(status, 0)
+        first.awake = false
+        first.awake = true
+        try await wait("conexión sin respuesta") { first.retrying }
+        try await wait("segundo regreso") { first.state == .open && !first.retrying }
+        enter(first, "echo despierta-$trabajo")
+        try await wait("mismo trabajo otra vez") { self.screen(first).contains("despierta-42") }
+
+        // A lost tab waits while the app is not in front. When the server lost the session too, the person knows.
+        second.awake = false
+        status = try await outside(lab, signal("KILL", "tanatl-2") + "; tmux kill-session -t '=tanatl-2'")
+        XCTAssertEqual(status, 0)
+        try await wait("segundo corte") { second.retrying }
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(second.state, .ended)
+        second.awake = true
+        try await wait("sesión nueva") { second.state == .open }
+        XCTAssertEqual(second.advice, .replaced)
+
+        // Leaving with exit is not a loss.
+        XCTAssertEqual(starts(), 1)
+        enter(first, "exit")
+        try await wait("salida normal") { first.state == .ended }
+        XCTAssertNil(first.failure)
+        XCTAssertFalse(first.live)
+        first.connect()
+        try await wait("sesión nueva a propósito") { first.state == .open && starts() == 2 }
+        XCTAssertNil(first.advice)
+    }
+
+    @MainActor func testServerWithoutTmux() async throws {
+        let (lab, _) = try Lab.open()
+        // It is a link of Homebrew on a computer that disappears after the tests.
+        let hidden = lab.tmux + "-fuera"
+        try FileManager.default.moveItem(atPath: lab.tmux, toPath: hidden)
+        defer { try? FileManager.default.moveItem(atPath: hidden, toPath: lab.tmux) }
+        let session = TerminalSession(server: lab.server, settings: HostSettings(startup: "echo inicio-$((3+4))", persistent: true))
+        defer { session.close() }
+        session.connect()
+        try await wait("terminal normal") { session.state == .open && self.screen(session).contains("inicio-7") }
+        XCTAssertFalse(session.safe)
+        XCTAssertEqual(session.advice, .missing("brew install tmux"))
+        session.offerInstall()
+        XCTAssertEqual(session.advice, .installing)
+        try await wait("comando escrito") { self.screen(session).contains("brew install tmux") }
+        session.press(.interrupt)
+        enter(session, "kill -9 $PPID")
+        try await wait("corte") { session.state == .ended }
+        XCTAssertFalse(session.retrying, "Sin tmux no queda nada a lo que volver")
+    }
+
+    func testReadsWhatTheServerHas() {
+        XCTAssertEqual(Tmux.found(10), .running)
+        XCTAssertEqual(Tmux.found(11), .ready)
+        XCTAssertEqual(Tmux.found(21), .missing("sudo apt install tmux"))
+        XCTAssertEqual(Tmux.found(44), .missing("pacman -S tmux"))
+        XCTAssertEqual(Tmux.found(27), .missing("brew install tmux"))
+        for status in [0, 12, 20, 29, 40, 49, 127, 255] { XCTAssertEqual(Tmux.found(status), .missing(""), "\(status)") }
+        XCTAssertTrue(Tmux.opensAnother("exec tmux attach"))
+        XCTAssertFalse(Tmux.opensAnother("cd tmux && ls"))
+    }
+
+    @MainActor func testTabsKeepTheirNumber() {
+        let terminals = Terminals()
+        let server = Server(label: "Casa", address: "sftp://127.0.0.1:1", user: "ana", password: "x")
+        for _ in 0..<3 { terminals.open(server, HostSettings(persistent: true)) }
+        XCTAssertEqual(terminals.all.map(terminals.title), ["Casa 1", "Casa 2", "Casa 3"])
+        terminals.close(terminals.all[1])
+        terminals.open(server, HostSettings(persistent: true))
+        XCTAssertEqual(terminals.all.map(\.number), [1, 3, 2])
+        terminals.closeAll()
+        terminals.open(server, HostSettings())
+        XCTAssertEqual(terminals.all.map(terminals.title), ["Casa"])
+        terminals.closeAll()
     }
 }

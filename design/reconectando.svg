@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Reconectando</title>
+  <desc>Las flechas alrededor de dos conectores separados indican que se está restableciendo la conexión.</desc>
+  <defs>
+    <linearGradient id="rc-body" x1="15" y1="13" x2="49" y2="55" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C7353E"/><stop offset="1" stop-color="#A61B24"/>
+    </linearGradient>
+    <linearGradient id="rc-gold" x1="16" y1="20" x2="47" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7C66A"/><stop offset="1" stop-color="#A66A18"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 17Q30 2 48 17M48 9v8h-8M49 47Q34 62 16 47M16 55v-8h8" stroke="url(#rc-gold)" stroke-width="3.5"/>
+    <path d="M5 32h10m34 0h10" stroke="#A61B24" stroke-width="5"/>
+    <path d="M24 28h8m-8 8h8" stroke="#E7C66A" stroke-width="3.5"/>
+    <path d="M26 24H20a9 9 0 0 0 0 18h6ZM40 24h6a9 9 0 0 1 0 18h-6Z" fill="#100E0E" opacity=".22"/>
+    <path d="M25 22H20a10 10 0 0 0 0 20h5q2 0 2-2V24q0-2-2-2ZM40 22h4a10 10 0 0 1 0 20h-4q-2 0-2-2V24q0-2 2-2Z" fill="url(#rc-body)"/>
+    <path d="M16 24q2-1 5-1h3m17 0h3q2 0 4 1" stroke="#FFF7E6" opacity=".3"/>
+    <path d="M42 28v8" stroke="#70121B" stroke-width="2.5"/>
+  </g>
+</svg>

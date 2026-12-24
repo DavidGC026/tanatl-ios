@@ -13,7 +13,7 @@ REGLAS = {
     "token": r"\b(gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|sk-[\w-]{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|xox[abprs]-[\w-]{10,}|eyJ[\w-]{10,}\.[\w-]{10,}\.)",
     "clave escrita": r"(?i)\b(password|passwd|pwd|secret|token|api_?key|contraseña)\b\s*[:=]\s*[\"'][^\"'\s$({\\]{6,}[\"']",
     "credenciales en una dirección": r"[a-z]+://[^\s/:@\"'<>]+:[^\s/@\"'<>]+@",
-    "carpeta personal": r"/(home|Users)/(?!runner\b|tanatl\b)[a-z][\w.-]+",
+    "carpeta personal": r"/(home|Users)/(?!runner\b|tanatl\b|linuxbrew\b)[a-z][\w.-]+",
     "correo": r"\b[\w.+-]+@(?!(\d+x|users\.noreply\.github\.com))[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b",
 }
 IP = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])")

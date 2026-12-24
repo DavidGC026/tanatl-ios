@@ -35,7 +35,7 @@ struct TerminalScreen: View {
                 Group {
                     switch item {
                     case .snippet: SnippetChooser { session.run($0) }
-                    case .server: ServerChooser { terminals.open($0, startup: vault.content.host($0.id).startup) }
+                    case .server: ServerChooser { terminals.open($0, vault.content.host($0.id)) }
                     }
                 }
                 .presentationDetents([.medium, .large])
@@ -62,6 +62,11 @@ struct TerminalScreen: View {
 
     private func close(_ session: TerminalSession) {
         guard session.live else { return terminals.close(session) }
+        if session.safe {
+            ask = Ask(title: "Cerrar «\(terminals.title(session))»", text: "Lo que esté corriendo sigue en el servidor y vuelves a verlo al abrir otra terminal aquí. Para terminarlo del todo, escribe exit antes de cerrar.",
+                      button: "Cerrar terminal") { terminals.close(session) }
+            return
+        }
         ask = Ask(title: "Cerrar «\(terminals.title(session))»", text: "Se detendrán los programas que no corran en segundo plano o en tmux.",
                   button: "Cerrar sesión", destructive: true) { terminals.close(session) }
     }
@@ -103,8 +108,13 @@ private struct TerminalHeader: View {
             IconButton(icon: "chevron.left", name: "Volver sin cerrar la sesión") { terminals.showing = false }
             VStack(alignment: .leading, spacing: 2) {
                 Text(terminals.title(session)).font(.headline).foregroundStyle(Dvg.ivory).lineLimit(1)
-                Text(session.server.detail + "  ·  " + state).font(.caption).foregroundStyle(session.state == .open ? Dvg.gold : Dvg.muted).lineLimit(1)
-                    .accessibilityIdentifier("estado")
+                HStack(spacing: 5) {
+                    Text(session.server.detail + "  ·  " + state).font(.caption).foregroundStyle(session.state == .open ? Dvg.gold : Dvg.muted).lineLimit(1)
+                        .accessibilityIdentifier("estado")
+                    if session.safe {
+                        Image(systemName: "infinity").font(.caption.bold()).foregroundStyle(Dvg.gold).accessibilityLabel("Sesión persistente")
+                    }
+                }
             }
             Spacer(minLength: 4)
             IconButton(icon: "bolt.fill", name: "Comandos guardados", tint: Dvg.gold) { choosing = .snippet }
@@ -125,6 +135,7 @@ private struct TerminalHeader: View {
     }
 
     private var state: String {
+        if session.retrying { return "Reconectando…" }
         switch session.state {
         case .ready, .connecting: return "Conectando…"
         case .open: return "Conectado"
@@ -148,10 +159,34 @@ private struct TerminalFooter: View {
                     }.buttonStyle(PillStyle(wide: true))
                     Button("Cancelar") { session.waiting = nil }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
                 }
+            } else if session.retrying {
+                notice("Se perdió la conexión. Tu trabajo sigue en el servidor.", image: "Reconectando") {
+                    Button("Reconectar ya") { session.hurry() }.buttonStyle(PillStyle(wide: true))
+                    Button("Detener") { session.rest() }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
+                }
             } else if session.state == .ended {
-                notice(session.failure ?? "La sesión terminó.") {
+                notice(session.failure ?? (session.safe ? "Saliste de la sesión. Si la dejaste abierta en el servidor, al reconectar vuelves a ella." : "La sesión terminó.")) {
                     Button("Reconectar") { session.connect() }.buttonStyle(PillStyle(wide: true))
                     Button("Cerrar") { close(session) }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
+                }
+            } else if session.state == .open, let advice = session.advice {
+                switch advice {
+                case .missing(let install):
+                    notice("Falta tmux en este servidor. Sin él, lo que esté corriendo se detiene si se corta la conexión.", image: "SesionPersistente") {
+                        if !install.isEmpty {
+                            Button("Escribir instalación") { session.offerInstall() }.buttonStyle(PillStyle(wide: true))
+                        }
+                        Button("Seguir sin él") { session.dismissAdvice() }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
+                    }
+                case .installing:
+                    notice("Revisa el comando y presiona Intro. Cuando termine, vuelve a abrir la sesión.", image: "SesionPersistente") {
+                        Button("Volver a abrir") { session.reopen() }.buttonStyle(PillStyle(wide: true))
+                        Button("Ahora no") { session.dismissAdvice() }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
+                    }
+                case .replaced:
+                    notice("Tu sesión anterior ya no estaba en el servidor. Se abrió una nueva.") {
+                        Button("Entendido") { session.dismissAdvice() }.buttonStyle(PillStyle(wide: true))
+                    }
                 }
             }
             keys
@@ -161,9 +196,12 @@ private struct TerminalFooter: View {
         .onAppear { if session.state == .open { _ = session.view.becomeFirstResponder() } }
     }
 
-    private func notice<Buttons: View>(_ text: String, @ViewBuilder buttons: () -> Buttons) -> some View {
+    private func notice<Buttons: View>(_ text: String, image: String? = nil, @ViewBuilder buttons: () -> Buttons) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(text).foregroundStyle(Dvg.ivory).accessibilityIdentifier("aviso")
+            HStack(spacing: 12) {
+                if let image { Image(image).resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true) }
+                Text(text).foregroundStyle(Dvg.ivory).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("aviso")
+            }
             HStack(spacing: 8, content: buttons)
         }
         .padding(12)

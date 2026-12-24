@@ -163,7 +163,7 @@ struct VaultScreen: View {
             ForEach(groups[name] ?? []) { server in
                 Tile(icon: "server.rack", title: server.label, detail: detail(server)) { open(server) } options: {
                     Button { open(server) } label: { Label("Abrir terminal", systemImage: "terminal") }
-                    Button { sheet = .settings(server) } label: { Label("Grupo y comando al conectar", systemImage: "bolt") }
+                    Button { sheet = .settings(server) } label: { Label("Ajustes de la terminal", systemImage: "slider.horizontal.3") }
                     Button { sheet = .server(server) } label: { Label("Editar servidor", systemImage: "pencil") }
                     Button { copy(server) } label: { Label("Copiar dirección", systemImage: "doc.on.doc") }
                     Button(role: .destructive) { remove(server) } label: { Label("Eliminar", systemImage: "trash") }
@@ -173,11 +173,12 @@ struct VaultScreen: View {
     }
 
     private func detail(_ server: Server) -> String {
-        let startup = vault.content.host(server.id).startup.split(separator: "\n").first.map { "\nAl conectar: \($0)" } ?? ""
-        return server.detail + (server.privateKey.isEmpty ? "" : "  ·  Llave") + startup
+        let settings = vault.content.host(server.id)
+        let startup = settings.startup.split(separator: "\n").first.map { "\nAl conectar: \($0)" } ?? ""
+        return server.detail + (server.privateKey.isEmpty ? "" : "  ·  Llave") + (settings.persistent ? "  ·  Persistente" : "") + startup
     }
 
-    private func open(_ server: Server) { terminals.open(server, startup: vault.content.host(server.id).startup) }
+    private func open(_ server: Server) { terminals.open(server, vault.content.host(server.id)) }
 
     private func copy(_ server: Server) {
         UIPasteboard.general.string = server.place?.short ?? server.address

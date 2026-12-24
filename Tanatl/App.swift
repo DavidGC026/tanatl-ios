@@ -37,6 +37,7 @@ struct RootView: View {
             else { VaultScreen(received: $received) }
         }
         .task { await vault.unlock() }
+        .onChange(of: phase == .active && vault.phase == .open, initial: true) { _, now in terminals.awake = now }
         .onOpenURL { url in
             terminals.showing = false
             received = BackupFile(url: url)

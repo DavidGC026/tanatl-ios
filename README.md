@@ -6,8 +6,9 @@ Tus servidores SSH en el iPhone, dentro de una bóveda que se abre con Face ID. 
 
 ## Qué hace
 
-- **Servidores** con contraseña o llave, grupos y un comando que se escribe al conectar, como `tmux new -A -s tanatl`.
+- **Servidores** con contraseña o llave, grupos y un comando que se escribe al conectar.
 - **Terminal** con pestañas, teclas Esc, Tab, Ctrl, Alt y flechas, y colores y programas de pantalla completa.
+- **Sesión persistente.** Tu trabajo sigue en el servidor aunque se corte la conexión, y Tanatl vuelve a él por su cuenta.
 - **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en el servidor desde la app.
 - **Comandos** guardados, que se escriben o se ejecutan al tocarlos.
 - **Huellas** de cada servidor. Si una cambia, Tanatl bloquea la conexión.
@@ -33,9 +34,21 @@ Instala las versiones nuevas sobre la anterior y con el mismo Apple ID. Si borra
 
 Restaurar solo agrega lo que falta. No reemplaza nada.
 
+## Sesión persistente
+
+Se activa en cada servidor, en **⋯ → Ajustes de la terminal**. Necesita `tmux` en el servidor. Si falta, Tanatl te muestra el comando para instalarlo y tú decides si lo ejecutas.
+
+- Cada pestaña tiene su propia sesión: la primera se llama `tanatl`, la segunda `tanatl-2` y así.
+- Al volver a la app o recuperar la red, Tanatl reconecta solo. No reintenta si cambió la huella o el servidor no acepta tu acceso.
+- Cerrar la pestaña no detiene nada. Para terminar la sesión escribe `exit`.
+- Desliza el dedo para ver lo que ya pasó. Vuelve hasta abajo para seguir escribiendo.
+- Desde una computadora entras a la misma sesión con `tmux attach -t tanatl`.
+
+La sesión se pierde si el servidor se reinicia.
+
 ## Qué conviene saber
 
-- **iOS corta las conexiones** poco después de salir de la app. Usa `tmux` o `screen` en el servidor para que tu trabajo siga y toca **Reconectar** al volver.
+- **iOS corta las conexiones** poco después de salir de la app. Activa la sesión persistente para no perder lo que esté corriendo.
 - **Las llaves RSA no funcionan todavía.** Usa Ed25519 o ECDSA. El servidor debe tener también una llave Ed25519 o ECDSA y admitir AES-GCM, como hace OpenSSH de forma predeterminada.
 - **Red local.** La primera vez que te conectes a un equipo de tu casa, iOS pedirá permiso. Se cambia en **Ajustes → Privacidad y seguridad → Red local**.
 

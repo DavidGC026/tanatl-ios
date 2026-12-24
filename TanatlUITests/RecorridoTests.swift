@@ -2,7 +2,7 @@ import XCTest
 
 /// Uses the app as a person would, against the real server of scripts/laboratorio.sh.
 final class RecorridoTests: XCTestCase {
-    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String }
+    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String, tmux: String }
     private let app = XCUIApplication()
     private var folder = URL(fileURLWithPath: "/")
 
@@ -132,6 +132,48 @@ final class RecorridoTests: XCTestCase {
         written("cuatro", "segunda")
         XCTAssertTrue(app.buttons["Sesión Servidor de prueba 1"].exists)
         shot("05-pestanas")
+    }
+
+    /// Its name puts it last, because it changes the settings of the server that the other tests use.
+    func testVolverSolo() throws {
+        let lab = try prepare()
+        let path = folder.path
+        tap("Opciones de Servidor de prueba")
+        tap("Ajustes de la terminal")
+        let option = find(app.switches["Sesión persistente"].firstMatch)
+        option.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(option.value as? String, "1")
+        shot("14-sesion-persistente")
+        tap("Guardar")
+        find(server("label CONTAINS 'Persistente'")).tap()
+        connected()
+        terminal.typeText("seq 1 300; trabajo=42\n")
+        shot("15-en-tmux")
+        terminal.swipeDown()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("16-historial")
+        tap("Interrumpir, Control C")
+
+        // The process of the server that holds this connection ends, as when the network is lost.
+        terminal.typeText("t=\(lab.tmux); kill -9 $(ps -o ppid= -p $($t display -p \\#\\{client_pid\\}))\n")
+        if app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Se perdió la conexión'")).firstMatch.waitForExistence(timeout: 8) {
+            shot("17-reconectando")
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        connected()
+        terminal.typeText("echo sigue-$trabajo > \(path)/salida/seis\n")
+        written("seis", "sigue-42")
+
+        // Closing the tab leaves the work on the server.
+        tap("Más opciones")
+        tap("Cerrar esta sesión")
+        _ = find(app.alerts.firstMatch)
+        shot("18-cerrar")
+        app.alerts.buttons["Cerrar terminal"].tap()
+        find(server("label CONTAINS 'Persistente'")).tap()
+        connected()
+        terminal.typeText("echo vuelve-$trabajo > \(path)/salida/siete\n")
+        written("siete", "vuelve-42")
     }
 
     func testLlavesYComandos() throws {

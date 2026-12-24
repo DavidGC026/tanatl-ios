@@ -3,7 +3,12 @@ import Foundation
 /// An error whose text is shown to the person as it is.
 struct Problem: LocalizedError, Equatable {
     let text: String
-    init(_ text: String) { self.text = text }
+    /// Whether the same attempt can work later, as when the network is lost.
+    let passing: Bool
+    init(_ text: String, passing: Bool = false) {
+        self.text = text
+        self.passing = passing
+    }
     var errorDescription: String? { text }
 }
 
@@ -62,10 +67,11 @@ struct Tunnel: Identifiable, Equatable, Codable {
     enum Kind: String, Codable { case local = "LOCAL", dynamic = "DYNAMIC", remote = "REMOTE" }
 }
 
-/// `startup` runs on each connection, for example «tmux new -A -s tanatl».
+/// `startup` runs when a session opens, for example «df -h». `persistent` keeps each tab in its own tmux session of the server.
 struct HostSettings: Equatable {
     var group = ""
     var startup = ""
+    var persistent = false
 }
 
 /// When `privateKey` is present, `password` holds its passphrase.
@@ -257,7 +263,7 @@ extension Array where Element: Identifiable {
 
 /// The JSON that Tanatl uses on Android. Reading checks everything, because a backup is a file from outside.
 enum VaultCodec {
-    private struct Host: Codable { var id: String; var group: String; var startup: String }
+    private struct Host: Codable { var id: String; var group: String; var startup: String; var persistent: Bool? }
     private struct Document: Codable {
         var version: Int
         var keys: [VaultKey]?
@@ -271,7 +277,9 @@ enum VaultCodec {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         return try encoder.encode(Document(version: 1, keys: content.keys, snippets: content.snippets, tunnels: content.tunnels,
-            hosts: content.hosts.sorted { $0.key < $1.key }.map { Host(id: $0.key, group: $0.value.group, startup: $0.value.startup) },
+            hosts: content.hosts.sorted { $0.key < $1.key }.map {
+                Host(id: $0.key, group: $0.value.group, startup: $0.value.startup, persistent: $0.value.persistent)
+            },
             accounts: content.servers))
     }
 
@@ -301,7 +309,8 @@ enum VaultCodec {
         }
         for item in try list(document.hosts, { $0 }) {
             try need(isPlain(item.group, max: Limit.name))
-            content.hosts[try id(item.id)] = HostSettings(group: item.group, startup: try checkedCommand(item.startup))
+            content.hosts[try id(item.id)] = HostSettings(group: item.group, startup: try checkedCommand(item.startup),
+                                                              persistent: item.persistent ?? false)
         }
         content.servers = try list(document.accounts) { item in
             var server = item

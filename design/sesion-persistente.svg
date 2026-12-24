@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Sesión persistente</title>
+  <desc>El símbolo de infinito en la terminal indica que el trabajo continúa aunque se interrumpa la conexión.</desc>
+  <defs>
+    <linearGradient id="sp-body" x1="15" y1="13" x2="49" y2="55" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C7353E"/><stop offset="1" stop-color="#A61B24"/>
+    </linearGradient>
+    <linearGradient id="sp-gold" x1="16" y1="20" x2="47" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7C66A"/><stop offset="1" stop-color="#A66A18"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="13" width="53" height="42" rx="7" fill="#100E0E" opacity=".25"/>
+  <rect x="5" y="10" width="54" height="42" rx="7" fill="url(#sp-body)"/>
+  <path d="M13 11h38" stroke="#FFF7E6" opacity=".3"/>
+  <path d="M12 16h.2m5 0h.2m5 0h.2" stroke="#E7C66A" stroke-width="2.7" stroke-linecap="round"/>
+  <rect x="10" y="21" width="44" height="26" rx="3.5" fill="#70121B"/>
+  <rect x="10" y="21" width="44" height="26" rx="3.5" fill="#100E0E" opacity=".48"/>
+  <path d="M16 28l7 6-7 6M39 34C35 27 29 27 29 34S35 41 39 34S49 27 49 34S43 41 39 34Z" stroke="url(#sp-gold)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

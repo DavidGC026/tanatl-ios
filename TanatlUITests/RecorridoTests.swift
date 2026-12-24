@@ -432,7 +432,9 @@ final class RecorridoTests: XCTestCase {
 
         // The screens of Files belong to iOS and use the language of the simulator, which is English.
         tapInFiles("label == 'Save'", shot: "11-guardar-respaldo")
-        _ = find(app.staticTexts["Respaldo guardado"], 20)
+        // iOS can take longer to close Files than the notice «Respaldo guardado» stays on screen. The form only closes
+        // when the file was saved, and restoring it below proves what it has.
+        _ = find(app.buttons["Opciones de Servidor de prueba"].firstMatch, 30)
 
         tap("Opciones de Servidor de prueba")
         tap("Eliminar")

@@ -394,7 +394,7 @@ struct SaveOtherForm: View {
     }
 
     var body: some View {
-        FormFrame(title: "Llave de otra computadora",
+        FormFrame(title: "Otra computadora",
                   hint: "Es una llave pública: sirve para que esa computadora entre a tus servidores, no para entrar desde este iPhone.",
                   error: $error, submit: save) {
             Field(name: "Nombre", example: "Ej. Mi laptop", text: $name)

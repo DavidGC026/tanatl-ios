@@ -265,7 +265,7 @@ struct VaultScreen: View {
                 .font(.footnote).foregroundStyle(Dvg.muted).padding(.horizontal, 4).padding(.vertical, 4)
         }
         ForEach(vault.content.servers) { server in
-            Tile(icon: "checkmark.shield", title: server.label, detail: server.fingerprint, mono: true) { compare(server) }
+            Tile(icon: "checkmark.shield", title: server.label, detail: inLines(server.fingerprint), mono: true) { compare(server) }
         }
     }
 
@@ -273,10 +273,10 @@ struct VaultScreen: View {
         work("Consultando el servidor…") {
             let now = try await SshConnection.fingerprint(of: server)
             if now == server.fingerprint {
-                ask = Ask(title: "La huella coincide", text: "\(server.label) presenta la huella que ya habías verificado.\n\n\(now)")
+                ask = Ask(title: "La huella coincide", text: "\(server.label) presenta la huella que ya habías verificado.\n\n\(inLines(now))")
             } else {
                 ask = Ask(title: "La huella cambió",
-                          text: "Pasa si reinstalaste el servidor, pero también si otro equipo se hace pasar por él. Compara la nueva en el servidor antes de aceptarla.\n\nGuardada\n\(server.fingerprint)\n\nNueva\n\(now)",
+                          text: "Pasa si reinstalaste el servidor, pero también si otro equipo se hace pasar por él. Compara la nueva en el servidor antes de aceptarla.\n\nGuardada\n\(inLines(server.fingerprint))\n\nNueva\n\(inLines(now))",
                           button: "La verifiqué, usar la nueva", destructive: true) {
                     change("Huella actualizada") { content in
                         if let index = content.servers.firstIndex(where: { $0.id == server.id }) { content.servers[index].fingerprint = now }

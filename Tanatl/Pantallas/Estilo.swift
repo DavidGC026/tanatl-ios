@@ -51,6 +51,12 @@ struct IconButton: View {
 }
 
 /// One row of the vault.
+/// A fingerprint in two halves. Left alone, iOS breaks it with a hyphen that is not part of it.
+func inLines(_ fingerprint: String) -> String {
+    let half = (fingerprint.count + 1) / 2
+    return "\(fingerprint.prefix(half))\n\(fingerprint.dropFirst(half))"
+}
+
 struct Tile<Options: View>: View {
     let icon: String
     var tint = Dvg.gold

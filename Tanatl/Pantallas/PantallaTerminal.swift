@@ -26,7 +26,7 @@ struct TerminalScreen: View {
             VStack(spacing: 0) {
                 TerminalHeader(session: session, choosing: $choosing, close: close)
                 if terminals.all.count > 1 { tabs }
-                TerminalHost(session: session).id(session.id).background(Dvg.base)
+                TerminalHost(session: session).id(session.id).padding(.horizontal, 6).background(Dvg.base)
                 TerminalFooter(session: session, close: close).id(session.id)
             }
             .background(Dvg.rail.ignoresSafeArea())

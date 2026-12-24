@@ -93,5 +93,6 @@ jobs:
           name: resultados-${{ matrix.grupo }}
           path: |
             ${{ runner.temp }}/resultados/registro.txt
+            ${{ runner.temp }}/resultados/procesador.txt
             ${{ runner.temp }}/resultados/capturas
           retention-days: 7

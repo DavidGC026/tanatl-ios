@@ -21,6 +21,8 @@ final class ServerTerminalView: TerminalView {
     /// Text with several lines that waits for a confirmation.
     @Published var waiting: String?
 
+    /// A blinking cursor is an animation that never ends and spends battery. Programs can still ask for one.
+    private static let steadyCursor = "\u{1b}[2 q"
     private let startup: String
     private var connection: SshConnection?
     private var shell: SshShell?
@@ -44,6 +46,7 @@ final class ServerTerminalView: TerminalView {
         view.contentInsetAdjustmentBehavior = .never
         view.accessibilityIdentifier = "terminal"
         view.terminalDelegate = self
+        view.feed(text: TerminalSession.steadyCursor)
         view.pasting = { [weak self] in self?.paste() }
         for (name, reset) in [(Notification.Name.terminalViewControlModifierReset, \TerminalSession.ctrl),
                               (Notification.Name.terminalViewMetaModifierReset, \TerminalSession.alt)] {
@@ -58,7 +61,7 @@ final class ServerTerminalView: TerminalView {
     func connect() {
         guard !live else { return }
         // Keep the previous text, but leave full screen mode, mouse tracking and colors from the lost session.
-        if state == .ended { view.feed(text: "\u{1b}[?1049l\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?2004l\u{1b}[?1l\u{1b}[?25h\u{1b}[0m\r\n") }
+        if state == .ended { view.feed(text: "\u{1b}[?1049l\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?2004l\u{1b}[?1l\u{1b}[?25h\u{1b}[0m\r\n" + TerminalSession.steadyCursor) }
         attempt += 1
         let mine = attempt
         failure = nil

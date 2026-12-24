@@ -53,7 +53,8 @@ private struct Field: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.caption).foregroundStyle(Dvg.muted).accessibilityHidden(true)
             Group {
-                if secret { SecureField(example, text: $text) }
+                // This type keeps iOS from offering to save the password outside of the vault, on top of the terminal.
+                if secret { SecureField(example, text: $text).textContentType(.oneTimeCode) }
                 else if mono { TextField(example, text: $text, axis: .vertical).font(.body.monospaced()).lineLimit(2...8) }
                 else { TextField(example, text: $text) }
             }
@@ -107,7 +108,7 @@ struct ServerForm: View {
                   error: $error, working: working, submit: submit) {
             Section {
                 Field(name: "Dirección", example: "192.168.1.20 o equipo:2222", text: $address).literal().keyboardType(.URL)
-                Field(name: "Usuario", example: "Usuario del servidor", text: $user).literal().textContentType(.username)
+                Field(name: "Usuario", example: "Usuario del servidor", text: $user).literal()
                 Field(name: "Nombre · Opcional", example: "Ej. Servidor de casa", text: $label)
             }
             Section {
@@ -116,7 +117,7 @@ struct ServerForm: View {
                     ForEach(keys) { Text($0.name).tag($0.text) }
                     if !key.isEmpty, !keys.contains(where: { $0.text == key }) { Text("Llave actual").tag(key) }
                 }
-                if key.isEmpty { Field(name: "Contraseña", example: "Contraseña del servidor", text: $password, secret: true).textContentType(.password) }
+                if key.isEmpty { Field(name: "Contraseña", example: "Contraseña del servidor", text: $password, secret: true) }
             }
         }
         .sheet(item: $trust) { item in
@@ -125,7 +126,7 @@ struct ServerForm: View {
                 server.fingerprint = item.fingerprint
                 connect(server)
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.fraction(0.68), .large])
             .presentationBackground(Dvg.rail)
         }
     }
@@ -185,8 +186,9 @@ private struct TrustSheet: View {
                 Label("Verifica la huella", systemImage: "checkmark.shield").font(.title3.bold()).foregroundStyle(Dvg.gold)
                 Text("Es la primera vez que este iPhone se conecta a \(host). Compara esta huella con la del servidor antes de enviar tu contraseña o tu llave.")
                     .foregroundStyle(Dvg.soft)
-                Text(fingerprint).font(.callout.monospaced()).foregroundStyle(Dvg.ivory).textSelection(.enabled)
+                Text(inLines(fingerprint)).font(.callout.monospaced()).foregroundStyle(Dvg.ivory).lineLimit(2).minimumScaleFactor(0.4)
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Dvg.card, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel(fingerprint)
                     .accessibilityIdentifier("huella")
                 Text("En el servidor puedes verla con:").font(.footnote).foregroundStyle(Dvg.muted)
                 Text("ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub\nssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
@@ -455,7 +457,6 @@ struct BackupForm: View {
             Field(name: "Contraseña del respaldo", example: "Al menos \(VaultBackup.minPassword) caracteres", text: $first, secret: true)
             Field(name: "Repite la contraseña", example: "Contraseña del respaldo", text: $second, secret: true)
         }
-        .textContentType(.oneTimeCode) // Keeps iOS from offering to store this password as one of a website.
         .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), document: file,
                       contentType: .tanatlVault, defaultFilename: name) { result in
             switch result {
@@ -495,7 +496,7 @@ struct RestoreForm: View {
     var body: some View {
         FormFrame(title: "Restaurar respaldo", hint: "\(name)\n\nSe agregará lo que falte. No se reemplaza nada de este iPhone.",
                   button: "Restaurar", error: $error, working: working, submit: restore) {
-            Field(name: "Contraseña del respaldo", example: "Contraseña", text: $password, secret: true).textContentType(.oneTimeCode)
+            Field(name: "Contraseña del respaldo", example: "Contraseña", text: $password, secret: true)
         }
     }
 

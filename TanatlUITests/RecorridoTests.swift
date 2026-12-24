@@ -34,7 +34,7 @@ final class RecorridoTests: XCTestCase {
     /// What the server wrote, read from outside of the app.
     private func written(_ name: String, _ text: String, line: UInt = #line) {
         let file = folder.appendingPathComponent("salida/\(name)")
-        let end = Date().addingTimeInterval(20)
+        let end = Date().addingTimeInterval(15)
         while Date() < end {
             if (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == text { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -61,16 +61,21 @@ final class RecorridoTests: XCTestCase {
         if question.waitForExistence(timeout: 6) { question.buttons.element(boundBy: question.buttons.count - 1).tap() }
     }
 
-    func testRecorrido() throws {
+    private func server(_ format: String = "label BEGINSWITH 'Servidor de prueba'") -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: format)).firstMatch
+    }
+
+    /// Opens the vault and adds the server the first time. Each test can also run on its own.
+    private func prepare() throws -> Lab {
         guard let path = ProcessInfo.processInfo.environment["TANATL_LAB"] else { throw XCTSkip("Necesita scripts/laboratorio.sh") }
         folder = URL(fileURLWithPath: path)
         let lab = try JSONDecoder().decode(Lab.self, from: Data(contentsOf: folder.appendingPathComponent("datos.json")))
-
         app.launch()
-        allowFaceID()
+        if !app.staticTexts["Bóveda SSH"].waitForExistence(timeout: 5) { allowFaceID() }
         _ = find(app.staticTexts["Bóveda SSH"], 30)
-        shot("01-boveda-vacia")
+        if server().waitForExistence(timeout: 2) { return lab }
 
+        shot("01-boveda-vacia")
         tap("Agregar servidor")
         fill("Dirección", "127.0.0.1:\(lab.puerto)")
         fill("Usuario", lab.usuario)
@@ -81,9 +86,14 @@ final class RecorridoTests: XCTestCase {
         XCTAssertEqual(find(app.staticTexts["huella"], 20).label, lab.ecdsa)
         shot("03-huella")
         tap("La huella coincide · Conectar")
+        _ = find(server(), 25)
+        return lab
+    }
 
-        let server = find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Servidor de prueba'")).firstMatch, 25)
-        server.tap()
+    func testTerminal() throws {
+        _ = try prepare()
+        let path = folder.path
+        server().tap()
         connected()
         terminal.typeText("echo hola-$((40+2)) > \(path)/salida/uno\n")
         written("uno", "hola-42")
@@ -98,52 +108,57 @@ final class RecorridoTests: XCTestCase {
         terminal.typeText("echo libre > \(path)/salida/dos\n")
         written("dos", "libre")
         tap("Arriba")
-        tap("Fin de línea")
         terminal.typeText("; echo flecha > \(path)/salida/tres\n")
         written("tres", "flecha")
 
         tap("Más opciones")
         tap("Nueva terminal")
-        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Servidor de prueba'")).firstMatch).tap()
+        find(server()).tap()
+        _ = find(app.buttons["Sesión Servidor de prueba 2"])
         connected()
         terminal.typeText("echo segunda > \(path)/salida/cuatro\n")
         written("cuatro", "segunda")
-        XCTAssertTrue(app.buttons["Sesión Servidor de prueba 1"].exists && app.buttons["Sesión Servidor de prueba 2"].exists)
+        XCTAssertTrue(app.buttons["Sesión Servidor de prueba 1"].exists)
         shot("05-pestanas")
-        tap("Volver sin cerrar la sesión")
+    }
 
+    func testLlavesYComandos() throws {
+        _ = try prepare()
         tap("Llaves")
         tap("Crear una llave")
         tap("Crear")
-        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'iPhone'")).firstMatch).tap()
+        find(server("label BEGINSWITH 'iPhone'")).tap()
         tap("Instalar")
-        let used = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 servidor'")).firstMatch
-        _ = find(used, 30)
+        _ = find(server("label CONTAINS '1 servidor'"), 30)
         shot("06-llaves")
 
         tap("Comandos")
         tap("Agregar comando")
         fill("Nombre", "Escribir")
-        fill("Comando", "echo guardado > \(path)/salida/cinco")
-        let run = app.switches["Ejecutar al tocarlo"].firstMatch
-        run.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        fill("Comando", "echo guardado > \(folder.path)/salida/cinco")
+        app.switches["Ejecutar al tocarlo"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         shot("07-comando")
         tap("Guardar")
         tap("Servidores")
-        find(app.buttons.matching(NSPredicate(format: "label CONTAINS '·  Llave'")).firstMatch).tap()
+        find(server("label CONTAINS '·  Llave'")).tap()
         connected()
         tap("Comandos guardados")
-        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Escribir'")).firstMatch).tap()
+        find(server("label BEGINSWITH 'Escribir'")).tap()
         written("cinco", "guardado")
-        tap("Volver sin cerrar la sesión")
+    }
 
+    func testHuellaYBloqueo() throws {
+        let lab = try prepare()
+        server().tap()
+        connected()
+        tap("Volver sin cerrar la sesión")
         tap("Huellas")
-        find(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", lab.ecdsa)).firstMatch).tap()
+        find(server("label CONTAINS '\(lab.ecdsa.prefix(20))'")).tap()
         _ = find(app.alerts["La huella coincide"], 20)
         shot("08-huella")
         app.alerts.buttons["Entendido"].tap()
 
-        // Locking hides everything. The sessions stay open.
+        // Locking hides everything. The session stays open.
         tap("Más opciones")
         tap("Bloquear ahora")
         _ = find(app.staticTexts["Bóveda bloqueada"])
@@ -152,20 +167,19 @@ final class RecorridoTests: XCTestCase {
         tap("Desbloquear")
         _ = find(app.staticTexts["Bóveda SSH"], 30)
         tap("Servidores")
-        tap("Volver a las terminales, 3 sesiones")
+        find(server("label BEGINSWITH 'Volver a las terminales'")).tap()
         connected()
         shot("10-de-vuelta")
-        tap("Volver sin cerrar la sesión")
 
         // The vault is still there after the process ends.
         app.terminate()
         app.launch()
         _ = find(app.staticTexts["Bóveda SSH"], 30)
-        _ = find(app.buttons.matching(NSPredicate(format: "label CONTAINS '·  Llave'")).firstMatch)
-        try respaldo()
+        _ = find(server())
     }
 
-    private func respaldo() throws {
+    func testRespaldo() throws {
+        _ = try prepare()
         let password = "respaldo-\(Int.random(in: 100_000...999_999))"
         tap("Más opciones")
         tap("Guardar respaldo cifrado")
@@ -192,7 +206,7 @@ final class RecorridoTests: XCTestCase {
         shot("13-restaurar")
         tap("Restaurar")
         _ = find(app.staticTexts["Agregado: 1 servidor, 0 llaves y 0 comandos"], 20)
-        find(app.buttons.matching(NSPredicate(format: "label CONTAINS '·  Llave'")).firstMatch).tap()
+        find(server()).tap()
         connected()
     }
 

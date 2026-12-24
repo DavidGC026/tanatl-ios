@@ -398,7 +398,8 @@ final class RecorridoTests: XCTestCase {
         let offline = folder.appendingPathComponent("salida/sin-red")
         try Data().write(to: offline)
         tap("Comandos")
-        tap("Agregar comando")
+        // The one of the title bar is there with and without saved commands.
+        tap("Agregar")
         fill("Nombre", "Sin red")
         fill("Comando", "uptime")
         tap("Guardar")

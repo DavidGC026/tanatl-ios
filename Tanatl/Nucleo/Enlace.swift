@@ -162,9 +162,12 @@ enum PcLink {
         for (place, address) in offer.addresses.enumerated() {
             Task {
                 var server = offer.server(address)
-                guard let print = try? await SshConnection.fingerprint(of: server) else { return inbox.yield(.nothing(place)) }
-                server.fingerprint = print
-                inbox.yield(offer.prints.contains(print) ? .found(place, server) : .other(place))
+                var reply = Reply.nothing(place)
+                if let print = try? await SshConnection.fingerprint(of: server) {
+                    server.fingerprint = print
+                    reply = offer.prints.contains(print) ? .found(place, server) : .other(place)
+                }
+                inbox.yield(reply)
             }
         }
         var found: [Int: Server] = [:], pending = Set(offer.addresses.indices), stranger = false, late = false

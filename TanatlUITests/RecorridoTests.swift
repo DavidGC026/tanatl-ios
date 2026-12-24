@@ -82,6 +82,7 @@ final class RecorridoTests: XCTestCase {
         if server().waitForExistence(timeout: 2) { return lab }
 
         shot("01-boveda-vacia")
+        keepsAKeyWithoutServers()
         tap("Agregar servidor")
         fill("Dirección", "127.0.0.1:\(lab.puerto)")
         fill("Usuario", lab.usuario)
@@ -95,6 +96,41 @@ final class RecorridoTests: XCTestCase {
         _ = find(server(), 25)
         noPasswordOffer()
         return lab
+    }
+
+    private let laptop = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBmqgk8XhENYrR+YY+uEXv3YlkF8siAZ+RezCBmJ/dOz mi-laptop"
+
+    /// iOS asks before an app reads what another one copied.
+    private func allowPaste() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
+            .matching(NSPredicate(format: "label IN {'Allow Paste', 'Permitir pegar'}")).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+    }
+
+    private func saveLaptop() {
+        UIPasteboard.general.string = laptop
+        tap("Agregar")
+        tap("Pegar una llave")
+        allowPaste()
+        let print = app.descendants(matching: .any)["huella"].firstMatch
+        XCTAssertTrue(find(print, 20).label.contains("Ed25519"), print.label)
+    }
+
+    /// A key is saved first, and the servers that use it are chosen later.
+    private func keepsAKeyWithoutServers() {
+        tap("Llaves")
+        saveLaptop()
+        shot("38-guardar-llave")
+        tap("Guardar")
+        find(server("label BEGINSWITH 'mi-laptop' AND label CONTAINS 'De otra computadora'")).tap()
+        shot("39-llave-sin-servidores")
+        tap("Ir a Servidores")
+        _ = find(app.buttons["Agregar servidor"].firstMatch)
+        tap("Llaves")
+        tap("Opciones de mi-laptop")
+        tap("Eliminar llave")
+        app.alerts.buttons["Eliminar"].tap()
+        tap("Servidores")
     }
 
     /// iOS can show its own question some seconds after a form closes. It is a failure, but the rest of the test still says something.
@@ -267,7 +303,19 @@ final class RecorridoTests: XCTestCase {
         find(server("label BEGINSWITH 'iPhone'")).tap()
         tap("Instalar")
         _ = find(server("label CONTAINS '1 servidor'"), 30)
+        saveLaptop()
+        tap("Guardar")
         shot("06-llaves")
+        find(server("label BEGINSWITH 'mi-laptop'")).tap()
+        shot("40-dar-acceso")
+        tap("Dar acceso")
+        _ = find(app.staticTexts["Llave agregada a Servidor de prueba"], 25)
+        tap("Servidores")
+        tap("Opciones de Servidor de prueba")
+        tap("Autorizar otra computadora")
+        XCTAssertTrue(find(print).label.contains("mi-laptop  ·  Ed25519"), print.label)
+        shot("41-elegir-computadora")
+        tap("Cancelar")
 
         tap("Comandos")
         tap("Agregar comando")
@@ -323,9 +371,7 @@ final class RecorridoTests: XCTestCase {
         tap("Conectar una PC")
         shot("32-conectar-una-pc")
         tap("Pegar el código")
-        // iOS asks before an app reads what another one copied.
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Allow Paste', 'Permitir pegar'}")).firstMatch
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        allowPaste()
         let number = find(app.staticTexts["numero"], 20)
         let known = expectation(for: NSPredicate(format: "label MATCHES '([0-9] ){5}[0-9]'"), evaluatedWith: number)
         XCTAssertEqual(XCTWaiter.wait(for: [known], timeout: 25), .completed, number.exists ? number.label : "")

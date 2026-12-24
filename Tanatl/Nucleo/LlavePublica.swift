@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// The public key of another computer, as in a .pub file. It holds nothing secret and is not stored in the vault.
+/// The public key of another computer, as in a .pub file. It holds nothing secret.
 struct PublicSshKey: Equatable {
     private let kind: String
     private let blob: Data
@@ -18,8 +18,10 @@ struct PublicSshKey: Equatable {
         "SHA256:" + Data(SHA256.hash(data: blob)).base64EncodedString().trimmingCharacters(in: CharacterSet(charactersIn: "="))
     }
 
+    /// «type base64», as the vault keeps it.
+    var publicLine: String { "\(kind) \(blob.base64EncodedString())" }
     /// The line for authorized_keys.
-    var line: String { "\(kind) \(blob.base64EncodedString())" + (comment.isEmpty ? "" : " \(comment)") }
+    var line: String { publicLine + (comment.isEmpty ? "" : " \(comment)") }
 
     /// The number of fields after the name of each type.
     private static let kinds = ["ssh-ed25519": 1, "ssh-rsa": 2, "ecdsa-sha2-nistp256": 2, "ecdsa-sha2-nistp384": 2,

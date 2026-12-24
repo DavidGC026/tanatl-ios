@@ -99,7 +99,7 @@ private struct Dice: RandomNumberGenerator {
 
         // Both apps must join the same changes in the same way, or two devices could correct each other forever.
         let cases = try XCTUnwrap(sample["uniones"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 40)
+        XCTAssertEqual(cases.count, 58)
         for (number, item) in cases.enumerated() {
             let merged = VaultMerge.merge(base: try vault(item["base"]), mine: try XCTUnwrap(vault(item["mine"])), theirs: try XCTUnwrap(vault(item["theirs"])),
                                           winner: item["winner"] as? String == "MINE" ? .mine : .theirs)

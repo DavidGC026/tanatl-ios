@@ -22,6 +22,7 @@ enum Limit {
 
 func newId() -> String { UUID().uuidString.lowercased() }
 
+/// Without a private `text` it is the public key of another computer: it can enter a server, but Tanatl cannot use it to enter.
 struct VaultKey: Identifiable, Equatable, Codable {
     var id = newId()
     var name: String
@@ -31,12 +32,15 @@ struct VaultKey: Identifiable, Equatable, Codable {
 
     enum CodingKeys: String, CodingKey { case id, name, publicLine = "public", text, phrase }
 
+    var isForeign: Bool { text.isEmpty }
+    var fingerprint: String { (try? PublicSshKey(publicLine))?.fingerprint ?? "" }
+
     var type: String {
         let name = publicLine.prefix { $0 != " " }
         switch name {
         case "ssh-ed25519": return "Ed25519"
         case "ssh-rsa": return "RSA"
-        default: return name.hasPrefix("ecdsa-") ? "ECDSA" : String(name)
+        default: return name.hasPrefix("ecdsa-") ? "ECDSA" : name.hasPrefix("sk-") ? "Llave de seguridad" : String(name)
         }
     }
 
@@ -233,7 +237,16 @@ struct VaultContent: Equatable {
     var servers: [Server] = []
 
     func host(_ id: String) -> HostSettings { hosts[id] ?? HostSettings() }
-    func uses(_ key: VaultKey) -> Int { servers.filter { $0.privateKey == key.text }.count }
+    func uses(_ key: VaultKey) -> Int { key.isForeign ? 0 : servers.filter { $0.privateKey == key.text }.count }
+
+    /// Adds a key, or completes the one that was here only as a .pub file.
+    mutating func add(_ key: VaultKey) throws {
+        guard let same = keys.first(where: { $0.publicLine == key.publicLine }) else { return keys.append(key) }
+        guard same.isForeign, !key.isForeign else { throw Problem("Esta llave ya está en la bóveda.") }
+        var whole = key
+        whole.id = same.id
+        keys.put(whole)
+    }
 
     /// Adds what is new. An element that already exists here keeps its current content.
     func merged(_ other: VaultContent) -> VaultContent {
@@ -242,7 +255,7 @@ struct VaultContent: Equatable {
             return list.filter { seen.insert(key($0)).inserted }
         }
         return VaultContent(
-            keys: join(join(keys + other.keys) { $0.id }) { $0.publicLine },
+            keys: join(keys + other.keys) { $0.id }.onePerKey(),
             snippets: join(snippets + other.snippets) { $0.id },
             tunnels: join(tunnels + other.tunnels) { $0.id },
             hosts: hosts.merging(other.hosts) { mine, _ in mine },
@@ -253,6 +266,15 @@ struct VaultContent: Equatable {
         servers.removeAll { $0.id == id }
         tunnels.removeAll { $0.account == id }
         hosts[id] = nil
+    }
+}
+
+extension Array where Element == VaultKey {
+    /// The same key may come as a .pub file and as a private key. The one that can enter a server stays.
+    func onePerKey() -> [VaultKey] {
+        let own = Set(filter { !$0.isForeign }.map(\.publicLine))
+        var known = Set<String>()
+        return filter { !$0.isForeign || !own.contains($0.publicLine) }.filter { known.insert($0.publicLine).inserted }
     }
 }
 

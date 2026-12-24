@@ -2,7 +2,7 @@
 
 Tus servidores SSH en el iPhone, dentro de una bóveda que se abre con Face ID. Es la versión para iPhone de [Tanatl para Android y TV](https://github.com/DavidGC026/tanatl-android) y lee los mismos respaldos.
 
-**0.2.0** · Requiere iOS 17 o posterior.
+**0.2.1** · Requiere iOS 17 o posterior.
 
 ## Qué hace
 
@@ -12,7 +12,7 @@ Tus servidores SSH en el iPhone, dentro de una bóveda que se abre con Face ID. 
 - **Sesión persistente.** Tu trabajo sigue en el servidor aunque se corte la conexión, y Tanatl vuelve a él por su cuenta.
 - **Aviso al terminar.** Pides que te avise cuando acabe el comando que dejaste corriendo.
 - **Escritorio.** Ves y manejas la pantalla del equipo por VNC, dentro de la conexión SSH y sin abrir puertos.
-- **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en el servidor desde la app. También puedes pegar la llave pública de otra computadora y autorizarla en un servidor.
+- **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en uno o varios servidores desde la app. También puedes guardar la llave pública de otra computadora, el archivo `.pub`, y elegir después a qué servidores puede entrar.
 - **Comandos** guardados, que se escriben o se ejecutan al tocarlos.
 - **Huellas** de cada servidor. Si una cambia, Tanatl bloquea la conexión.
 - **Sincronización** cifrada con tus otros dispositivos por medio de tu Nextcloud.

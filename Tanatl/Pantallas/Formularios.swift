@@ -117,7 +117,7 @@ struct ServerForm: View {
         _key = State(initialValue: original.privateKey)
     }
 
-    private var keys: [VaultKey] { vault.content.keys.filter { $0.type != "RSA" } }
+    private var keys: [VaultKey] { vault.content.keys.filter { !$0.isForeign && $0.type != "RSA" } }
 
     var body: some View {
         FormFrame(title: original == nil ? "Agregar servidor" : "Editar servidor", button: original == nil ? "Conectar" : "Guardar",
@@ -369,8 +369,7 @@ struct ImportKeyForm: View {
             do {
                 let title = try checkedName(name)
                 let line = try await Task.detached { try SshKey.read(source, phrase: secret).publicLine }.value
-                if vault.content.keys.contains(where: { $0.publicLine == line }) { throw Problem("Esta llave ya está en la bóveda.") }
-                try vault.change { $0.keys.append(VaultKey(name: title, publicLine: line, text: source, phrase: secret)) }
+                try vault.change { try $0.add(VaultKey(name: title, publicLine: line, text: source, phrase: secret)) }
                 await empty([$phrase])
                 done("Llave guardada")
                 dismiss()
@@ -378,6 +377,58 @@ struct ImportKeyForm: View {
         }
     }
 }
+
+/// The .pub file of another computer. It waits in the vault until it is given access to a server.
+struct SaveOtherForm: View {
+    @EnvironmentObject private var vault: Vault
+    @Environment(\.dismiss) private var dismiss
+    let key: PublicSshKey
+    let done: (String) -> Void
+    @State private var name: String
+    @State private var error: String?
+
+    init(key: PublicSshKey, name: String, done: @escaping (String) -> Void) {
+        self.key = key
+        self.done = done
+        _name = State(initialValue: String((key.comment.isEmpty ? name : key.comment).prefix(Limit.name)))
+    }
+
+    var body: some View {
+        FormFrame(title: "Llave de otra computadora",
+                  hint: "Es una llave pública: sirve para que esa computadora entre a tus servidores, no para entrar desde este iPhone.",
+                  error: $error, submit: save) {
+            Field(name: "Nombre", example: "Ej. Mi laptop", text: $name)
+            Fingerprint(title: key.type, text: key.fingerprint)
+        }
+    }
+
+    private func save() {
+        do {
+            let title = try checkedName(name)
+            try vault.change { try $0.add(VaultKey(name: title, publicLine: key.publicLine, text: "", phrase: "")) }
+            done("Llave guardada")
+            dismiss()
+        } catch { self.error = SshConnection.message(error) }
+    }
+}
+
+private struct Fingerprint: View {
+    let title: String
+    let text: String
+    var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(text).font(.footnote.monospaced()).foregroundStyle(Dvg.soft).textSelection(.enabled)
+            if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Dvg.muted) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("huella")
+    }
+}
+
+private let howToRevoke = "Para quitar el acceso, borra su línea de ~/.ssh/authorized_keys."
 
 struct RenameKeyForm: View {
     @EnvironmentObject private var vault: Vault
@@ -403,92 +454,127 @@ struct RenameKeyForm: View {
     }
 }
 
-struct InstallForm: View {
+/// Asks in which servers a key will be used. The key is already saved, so this can wait until there is a server.
+struct UseKeyForm: View {
     @EnvironmentObject private var vault: Vault
     @Environment(\.dismiss) private var dismiss
     let key: VaultKey
     let done: (String) -> Void
-    @State private var target = ""
+    let addServer: () -> Void
+    @State private var chosen = Set<String>()
     @State private var error: String?
     @State private var working: String?
 
-    private var servers: [Server] { vault.content.servers.filter { $0.privateKey != key.text } }
+    private var servers: [Server] { key.isForeign ? vault.content.servers : vault.content.servers.filter { $0.privateKey != key.text } }
 
-    var body: some View {
-        FormFrame(title: "Instalar llave",
-                  hint: servers.isEmpty ? "No hay otro servidor donde instalar «\(key.name)»."
-                    : "Se agregará «\(key.name)» a ~/.ssh/authorized_keys. Si después se puede entrar con ella, el servidor la usará en lugar de su acceso actual.",
-                  button: "Instalar", error: $error, working: working, submit: install) {
-            if !servers.isEmpty {
-                Picker("Servidor", selection: $target) { ForEach(servers) { Text($0.label).tag($0.id) } }
-            }
-        }
-        .onAppear { target = servers.first?.id ?? "" }
+    private var hint: String {
+        if vault.content.servers.isEmpty { return "«\(key.name)» ya está guardada. Cuando agregues un servidor, toca la llave para elegir dónde usarla." }
+        if servers.isEmpty { return "Todos tus servidores ya entran con «\(key.name)»." }
+        return key.isForeign ? "Quien use «\(key.name)» podrá abrir terminales y ver archivos en los servidores que elijas."
+            : "Elige en qué servidores usarás «\(key.name)». Se agregará a ~/.ssh/authorized_keys y, si después se puede entrar con ella, el servidor la usará en lugar de su acceso actual."
     }
 
-    private func install() {
-        guard let server = servers.first(where: { $0.id == target }) else { return dismiss() }
+    var body: some View {
+        FormFrame(title: key.isForeign ? "Dar acceso" : "Instalar llave", hint: hint,
+                  button: servers.isEmpty ? "Listo" : key.isForeign ? "Dar acceso" : "Instalar", error: $error, working: working, submit: submit) {
+            if servers.isEmpty {
+                Button { addServer(); dismiss() } label: { Label("Ir a Servidores", systemImage: "server.rack").foregroundStyle(Dvg.gold) }
+            } else {
+                Section {
+                    ForEach(servers) { server in
+                        Toggle(isOn: Binding(get: { chosen.contains(server.id) }, set: { on in choose(server, on) })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(server.label)
+                                Text("\(server.user)@\(server.place?.short ?? server.address)").font(.footnote).foregroundStyle(Dvg.soft)
+                            }
+                        }
+                        .tint(Dvg.gold)
+                    }
+                }
+                if key.isForeign { Section { Fingerprint(title: key.type, text: key.fingerprint, note: howToRevoke) } }
+            }
+        }
+        .onAppear { if servers.count == 1 { chosen = [servers[0].id] } }
+    }
+
+    private func choose(_ server: Server, _ on: Bool) {
+        if on { _ = chosen.insert(server.id) } else { _ = chosen.remove(server.id) }
+    }
+
+    private func submit() {
+        if servers.isEmpty { return dismiss() }
+        let targets = servers.filter { chosen.contains($0.id) }
+        if targets.isEmpty {
+            error = "Elige al menos un servidor."
+            return
+        }
         error = nil
         working = "Agregando la llave…"
         Task {
             defer { working = nil }
-            do {
-                _ = try SshKey.read(key.text, phrase: key.phrase)
-                let connection = try await SshConnection.open(server)
-                defer { connection.close() }
-                guard try await connection.run(try installScript(key.line)) == 0 else {
-                    throw Problem("El servidor no permitió guardar la llave en ~/.ssh/authorized_keys.")
-                }
-                working = "Probando el acceso…"
-                var next = server
-                next.privateKey = key.text
-                next.password = key.phrase
-                do { try await SshConnection.open(next).close() } catch {
-                    throw Problem("La llave se agregó, pero el servidor no la aceptó. La conexión sigue con su acceso anterior.")
-                }
-                try vault.change { $0.servers.put(next) }
-                done("\(server.label) ya entra con la llave")
+            var ready: [String] = []
+            var failed: [String] = []
+            // A server that fails does not stop the others.
+            for (number, server) in targets.enumerated() {
+                if targets.count > 1 { working = "\(server.label)  ·  \(number + 1) de \(targets.count)" }
+                do {
+                    try await install(server)
+                    ready.append(server.label)
+                    choose(server, false)
+                } catch { failed.append("\(server.label): \(SshConnection.message(error))") }
+            }
+            let good = ready.isEmpty ? "" : (key.isForeign ? "Llave agregada a " : "La llave ya funciona en ") + ready.joined(separator: ", ")
+            if failed.isEmpty {
+                done(good)
                 dismiss()
-            } catch { self.error = SshConnection.message(error) }
+            } else { error = (good.isEmpty ? failed : [good] + failed).joined(separator: "\n\n") }
         }
+    }
+
+    private func install(_ server: Server) async throws {
+        let script = try installScript(try PublicSshKey(key.line).line)
+        if !key.isForeign { _ = try SshKey.read(key.text, phrase: key.phrase) }
+        let connection = try await SshConnection.open(server)
+        defer { connection.close() }
+        guard try await connection.run(script) == 0 else { throw Problem("El servidor no permitió guardar la llave en ~/.ssh/authorized_keys.") }
+        if key.isForeign { return }
+        var next = server
+        next.privateKey = key.text
+        next.password = key.phrase
+        do { try await SshConnection.open(next).close() } catch {
+            throw Problem("La llave se agregó, pero el servidor no la aceptó. La conexión sigue con su acceso anterior.")
+        }
+        try vault.change { $0.servers.put(next) }
     }
 }
 
-/// Lets another computer enter a server with its own key.
+/// Lets another computer enter a server with its own key: one from the vault, or a new one.
 struct AuthorizeForm: View {
     @EnvironmentObject private var vault: Vault
     @Environment(\.dismiss) private var dismiss
+    let server: Server
     let done: (String) -> Void
-    private let fixed: Bool
-    @State private var target: String
-    @State private var text: String
+    @State private var known = ""
+    @State private var text = ""
     @State private var error: String?
     @State private var working: String?
 
-    init(server: Server?, text: String, done: @escaping (String) -> Void) {
-        self.done = done
-        fixed = server != nil
-        _target = State(initialValue: server?.id ?? "")
-        _text = State(initialValue: text.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    private var server: Server? { vault.content.servers.first { $0.id == target } }
+    private var others: [VaultKey] { vault.content.keys.filter(\.isForeign).sorted { $0.name.lowercased() < $1.name.lowercased() } }
+    private var line: String { others.first { $0.id == known }?.line ?? text }
 
     var body: some View {
         FormFrame(title: "Autorizar equipo",
-                  hint: "Pega la llave pública de esa computadora, el archivo que termina en .pub. Podrá abrir terminales y ver archivos"
-                    + (server.map { " en «\($0.label)» como \($0.user)." } ?? "."),
+                  hint: "Elige o pega la llave pública de esa computadora, el archivo que termina en .pub. Podrá abrir terminales y ver archivos en «\(server.label)» como \(server.user).",
                   button: "Autorizar", error: $error, working: working, submit: authorize) {
-            if !fixed { Picker("Servidor", selection: $target) { ForEach(vault.content.servers) { Text($0.label).tag($0.id) } } }
-            Field(name: "Llave pública", example: "ssh-ed25519 AAAA… mi-laptop", text: $text, mono: true).literal()
-            if let key = try? PublicSshKey(text) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text((key.comment.isEmpty ? "Sin nombre" : key.comment) + "  ·  " + key.type).font(.subheadline.weight(.semibold))
-                    Text(key.fingerprint).font(.footnote.monospaced()).foregroundStyle(Dvg.soft).textSelection(.enabled)
-                    Text("Para quitar el acceso, borra su línea de ~/.ssh/authorized_keys.").font(.caption).foregroundStyle(Dvg.muted)
+            if !others.isEmpty {
+                Picker("Computadora", selection: $known) {
+                    ForEach(others) { Text($0.name).tag($0.id) }
+                    Text("Otra llave").tag("")
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("huella")
+            }
+            if known.isEmpty { Field(name: "Llave pública", example: "ssh-ed25519 AAAA… mi-laptop", text: $text, mono: true).literal() }
+            if let key = try? PublicSshKey(line) {
+                Fingerprint(title: (key.comment.isEmpty ? "Sin nombre" : key.comment) + "  ·  " + key.type, text: key.fingerprint, note: howToRevoke)
             } else {
                 PasteButton(payloadType: String.self) { items in
                     let found = items.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -497,14 +583,13 @@ struct AuthorizeForm: View {
                 .tint(Dvg.wine)
             }
         }
-        .onAppear { if target.isEmpty { target = vault.content.servers.first?.id ?? "" } }
+        .onAppear { known = others.first?.id ?? "" }
     }
 
     private func authorize() {
-        guard let server else { return dismiss() }
         error = nil
         do {
-            let script = try installScript(try PublicSshKey(text).line)
+            let script = try installScript(try PublicSshKey(line).line)
             working = "Agregando la llave…"
             Task {
                 defer { working = nil }

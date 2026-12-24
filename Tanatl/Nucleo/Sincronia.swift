@@ -75,8 +75,7 @@ enum VaultMerge {
         var result = VaultContent()
         result.servers = join(old.servers, mine.servers, theirs.servers, winner, named(\Server.label))
         // Two devices may have added the same key, each one with its own id.
-        var known = Set<String>()
-        result.keys = join(old.keys, mine.keys, theirs.keys, winner, named(\VaultKey.name)).filter { known.insert($0.publicLine).inserted }
+        result.keys = join(old.keys, mine.keys, theirs.keys, winner, named(\VaultKey.name)).onePerKey()
         result.snippets = join(old.snippets, mine.snippets, theirs.snippets, winner, named(\Snippet.name))
         let servers = Set(result.servers.map(\.id))
         result.tunnels = join(old.tunnels, mine.tunnels, theirs.tunnels, winner, named(\Tunnel.name)).filter { servers.contains($0.account) }

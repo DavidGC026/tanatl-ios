@@ -21,7 +21,7 @@ struct BackupFile: Identifiable {
 
 enum VaultSheet: Identifiable {
     case link, server(Server?), settings(Server), newKey, importKey(text: String, name: String), renameKey(VaultKey), snippet(Snippet?)
-    case install(VaultKey), authorize(Server?, String), backup, restore(data: Data, name: String), sync, about
+    case saveOther(PublicSshKey, name: String), useKey(VaultKey), authorize(Server), backup, restore(data: Data, name: String), sync, about
 
     var id: String {
         switch self {
@@ -32,7 +32,8 @@ enum VaultSheet: Identifiable {
         case .importKey: return "importKey"
         case .renameKey: return "renameKey"
         case .snippet: return "snippet"
-        case .install: return "install"
+        case .saveOther: return "saveOther"
+        case .useKey: return "useKey"
         case .authorize: return "authorize"
         case .backup: return "backup"
         case .restore: return "restore"
@@ -196,7 +197,7 @@ struct VaultScreen: View {
                     Button { open(server) } label: { Label("Abrir terminal", systemImage: "terminal") }
                     Button { watch(server) } label: { Label("Ver escritorio", systemImage: "display") }
                     Button { sheet = .settings(server) } label: { Label("Ajustes de la terminal", systemImage: "slider.horizontal.3") }
-                    Button { sheet = .authorize(server, "") } label: { Label("Autorizar otra computadora", systemImage: "laptopcomputer") }
+                    Button { sheet = .authorize(server) } label: { Label("Autorizar otra computadora", systemImage: "laptopcomputer") }
                     Button { sheet = .server(server) } label: { Label("Editar servidor", systemImage: "pencil") }
                     Button { copy(server) } label: { Label("Copiar dirección", systemImage: "doc.on.doc") }
                     Button(role: .destructive) { remove(server) } label: { Label("Eliminar", systemImage: "trash") }
@@ -240,15 +241,16 @@ struct VaultScreen: View {
 
     @ViewBuilder private var keys: some View {
         if vault.content.keys.isEmpty {
-            empty("Crea una llave en este iPhone o trae una que ya uses.")
+            empty("Crea una llave o agrega con + una que ya tengas. Después eliges en qué servidores usarla.")
             primary("Crear una llave") { sheet = .newKey }
         }
         ForEach(sorted(vault.content.keys, \.name)) { key in
             let uses = vault.content.uses(key)
-            let use = uses == 0 ? "Sin usar" : uses == 1 ? "1 servidor" : "\(uses) servidores"
-            Tile(icon: "key.fill", title: key.name, detail: "\(key.type)  ·  \(use)" + (key.phrase.isEmpty ? "" : "  ·  Con frase") +
-                 (key.type == "RSA" ? "\nLas llaves RSA todavía no funcionan en el iPhone." : "")) { sheet = .install(key) } options: {
-                Button { sheet = .install(key) } label: { Label("Instalar en un servidor", systemImage: "server.rack") }
+            let use = key.isForeign ? "De otra computadora" : uses == 0 ? "Sin usar" : uses == 1 ? "1 servidor" : "\(uses) servidores"
+            let old = key.type == "RSA" && !key.isForeign ? "\nLas llaves RSA todavía no funcionan en el iPhone." : ""
+            Tile(icon: key.isForeign ? "laptopcomputer" : "key.fill", title: key.name,
+                 detail: "\(key.type)  ·  \(use)" + (key.phrase.isEmpty ? "" : "  ·  Con frase") + old) { sheet = .useKey(key) } options: {
+                Button { sheet = .useKey(key) } label: { Label(key.isForeign ? "Dar acceso a servidores" : "Instalar en servidores", systemImage: "server.rack") }
                 Button {
                     UIPasteboard.general.string = key.line
                     say("Llave pública copiada")
@@ -272,15 +274,17 @@ struct VaultScreen: View {
         guard let text = UIPasteboard.general.string, SshKey.looksPrivate(text) || PublicSshKey.looksPublic(text) else {
             return say("Copia primero la llave completa.")
         }
-        addKey(text, name: "Llave pegada")
+        addKey(text, name: PublicSshKey.looksPublic(text) ? "Otra computadora" : "Llave pegada")
     }
 
-    /// A public key belongs to another computer, so it goes to a server and not to the vault.
     private func addKey(_ text: String, name: String) {
-        if !PublicSshKey.looksPublic(text) { sheet = .importKey(text: text, name: name) }
-        else if vault.content.servers.isEmpty {
-            ask = Ask(title: "Falta un servidor", text: "Esa es la llave pública de otra computadora. Agrega primero el servidor al que debe entrar.")
-        } else { sheet = .authorize(nil, text) }
+        if !PublicSshKey.looksPublic(text) {
+            sheet = .importKey(text: text, name: name)
+            return
+        }
+        do { sheet = .saveOther(try PublicSshKey(text), name: name) } catch {
+            ask = Ask(title: "No se pudo leer la llave", text: SshConnection.message(error))
+        }
     }
 
     // MARK: Commands
@@ -450,8 +454,9 @@ struct VaultScreen: View {
         case .importKey(let text, let name): ImportKeyForm(text: text, name: name, done: say)
         case .renameKey(let key): RenameKeyForm(key: key, done: say)
         case .snippet(let item): SnippetForm(original: item, done: say)
-        case .install(let key): InstallForm(key: key, done: say)
-        case .authorize(let server, let text): AuthorizeForm(server: server, text: text, done: say)
+        case .saveOther(let key, let name): SaveOtherForm(key: key, name: name, done: say)
+        case .useKey(let key): UseKeyForm(key: key, done: say) { next = { section = .servers } }
+        case .authorize(let server): AuthorizeForm(server: server, done: say)
         case .backup: BackupForm(done: say)
         case .restore(let data, let name): RestoreForm(data: data, name: name, done: say)
         case .sync: SyncForm(done: say)

@@ -93,6 +93,36 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(all.snippets.count, 2)
     }
 
+    func testAKeyOfAnotherComputerWaitsInTheVault() throws {
+        let laptop = try SshKey.create(name: "Laptop")
+        let other = VaultKey(name: "Mi laptop", publicLine: try PublicSshKey("\(laptop.publicLine) ana@laptop").publicLine, text: "", phrase: "")
+        XCTAssertTrue(other.isForeign)
+        XCTAssertFalse(laptop.isForeign)
+        XCTAssertEqual(other.line, "\(laptop.publicLine) Mi-laptop")
+        XCTAssertEqual(other.fingerprint, try PublicSshKey(laptop.line).fingerprint)
+        // It needs no server, and a server with a password does not count as one that uses it.
+        var vault = VaultContent(servers: [Server(label: "Casa", address: "sftp://10.0.0.1", user: "ana", password: "x")])
+        try vault.add(other)
+        XCTAssertEqual(vault.uses(other), 0)
+        XCTAssertEqual(try VaultCodec.decode(VaultCodec.encode(vault)), vault)
+
+        func repeated(_ content: VaultContent, _ key: VaultKey) -> String {
+            var content = content
+            do { try content.add(key) } catch { return (error as? Problem)?.text ?? "\(error)" }
+            return "aceptada"
+        }
+        XCTAssertEqual(repeated(vault, VaultKey(name: "Otra vez", publicLine: laptop.publicLine, text: "", phrase: "")), "Esta llave ya está en la bóveda.")
+        // Its private key completes the same entry. A .pub file never takes the place of a private key.
+        let before = vault
+        try vault.add(laptop)
+        XCTAssertEqual(vault.keys.map(\.id), [other.id])
+        XCTAssertEqual(vault.keys.map(\.text), [laptop.text])
+        XCTAssertEqual(repeated(vault, other), "Esta llave ya está en la bóveda.")
+        for merged in [before.merged(VaultContent(keys: [laptop])), VaultContent(keys: [laptop]).merged(before)] {
+            XCTAssertEqual(merged.keys.map(\.text), [laptop.text])
+        }
+    }
+
     func testAddresses() throws {
         func read(_ text: String) -> String? { (try? SshAddress(text)).map { "\($0.host) \($0.port) \($0.path)" } }
         XCTAssertEqual(read("192.168.1.20"), "192.168.1.20 22 ")

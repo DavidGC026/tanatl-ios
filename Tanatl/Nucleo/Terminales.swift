@@ -106,10 +106,14 @@ final class ServerTerminalView: TerminalView {
         view.terminalDelegate = self
         view.feed(text: TerminalSession.steadyCursor)
         view.pasting = { [weak self] in self?.paste() }
-        for (name, reset) in [(Notification.Name.terminalViewControlModifierReset, \TerminalSession.ctrl),
-                              (Notification.Name.terminalViewMetaModifierReset, \TerminalSession.alt)] {
+        for control in [true, false] {
+            let name: Notification.Name = control ? .terminalViewControlModifierReset : .terminalViewMetaModifierReset
             observers.append(NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { if let self, self[keyPath: reset] { self[keyPath: reset] = false } }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if control, self.ctrl { self.ctrl = false }
+                    if !control, self.alt { self.alt = false }
+                }
             })
         }
     }
@@ -258,7 +262,7 @@ final class ServerTerminalView: TerminalView {
         end(nil)
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        view.resignFirstResponder()
+        _ = view.resignFirstResponder()
         view.updateUiClosed()
         view.removeFromSuperview()
     }

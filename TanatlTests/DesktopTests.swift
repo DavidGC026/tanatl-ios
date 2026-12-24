@@ -142,13 +142,13 @@ final class DesktopTests: XCTestCase {
         XCTAssertTrue(events().contains("tecla d1 1"))
         let saved = [UInt8](try Data(contentsOf: log.appendingPathExtension("bgr")))
         XCTAssertEqual(saved.count, 1280 * 720 * 3)
-        var expected = Data(count: 1280 * 720 * 4)
-        expected.withUnsafeMutableBytes { target in
-            for i in 0..<1280 * 720 {
-                for part in 0..<3 { target[i * 4 + part] = saved[i * 3 + part] }
-                target[i * 4 + 3] = 255
-            }
+        var pixels = [UInt8](repeating: 255, count: 1280 * 720 * 4)
+        for i in 0..<1280 * 720 {
+            pixels[i * 4] = saved[i * 3]
+            pixels[i * 4 + 1] = saved[i * 3 + 1]
+            pixels[i * 4 + 2] = saved[i * 3 + 2]
         }
+        let expected = Data(pixels)
         try await wait("una imagen idéntica") { desktop.view.picture.image()?.dataProvider?.data as Data? == expected }
 
         // The process of the server that carries this connection ends, as when the network is lost.

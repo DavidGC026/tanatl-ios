@@ -1,0 +1,89 @@
+name: Tanatl para iPhone
+
+on:
+  workflow_dispatch:
+    inputs:
+      pruebas:
+        description: Probar también en un iPhone simulado
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  ipa:
+    name: IPA sin firma
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Revisar que no haya datos privados
+        run: python3 scripts/revisar-secretos.py
+      - name: Preparar las librerías
+        run: |
+          xcodebuild -version
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          bash scripts/preparar-dependencias.sh "$RUNNER_TEMP/librerias"
+      - name: Compilar para iPhone
+        run: |
+          set -o pipefail
+          xcodebuild build -project Tanatl.xcodeproj -scheme Tanatl -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/compilacion" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/librerias" -disableAutomaticPackageResolution -skipPackagePluginValidation \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            2>&1 | tee "$RUNNER_TEMP/compilacion.txt" | grep -E 'error:|warning: .*[Tt]anatl|\*\* BUILD'
+      - name: Empaquetar
+        run: bash scripts/empaquetar-ipa.sh "$RUNNER_TEMP/compilacion/Build/Products/Release-iphoneos" "$RUNNER_TEMP/entrega/Tanatl-sin-firma.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Tanatl-sin-firma
+          path: ${{ runner.temp }}/entrega/Tanatl-sin-firma.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: registro-ipa
+          path: |
+            ${{ runner.temp }}/compilacion.txt
+            Tanatl.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          retention-days: 7
+
+  pruebas:
+    name: Pruebas
+    if: inputs.pruebas
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Preparar las librerías
+        run: |
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          bash scripts/preparar-dependencias.sh "$RUNNER_TEMP/librerias"
+      - name: Poner el servidor SSH de prueba
+        run: bash scripts/laboratorio.sh
+      - name: Probar en el simulador
+        run: bash scripts/probar.sh "$RUNNER_TEMP/librerias" "$RUNNER_TEMP/resultados"
+      - name: Leer con ssh-keygen la llave que creó la app
+        run: |
+          chmod 600 /tmp/tanatl-lab/salida/creada
+          ssh-keygen -y -P '' -f /tmp/tanatl-lab/salida/creada | cut -d' ' -f1,2 | diff - /tmp/tanatl-lab/salida/creada.pub
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: resultados
+          path: |
+            ${{ runner.temp }}/resultados/registro.txt
+            ${{ runner.temp }}/resultados/capturas
+          retention-days: 7

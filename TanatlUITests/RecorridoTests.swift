@@ -1,0 +1,178 @@
+import XCTest
+
+/// Uses the app as a person would, against the real server of scripts/laboratorio.sh.
+final class RecorridoTests: XCTestCase {
+    private struct Lab: Decodable { let puerto: Int, usuario: String, clave: String, ecdsa: String }
+    private let app = XCUIApplication()
+    private var folder = URL(fileURLWithPath: "/")
+
+    override func setUp() { continueAfterFailure = false }
+
+    private func shot(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    private func find(_ element: XCUIElement, _ seconds: Double = 15, line: UInt = #line) -> XCUIElement {
+        if !element.waitForExistence(timeout: seconds) {
+            shot("falta")
+            XCTFail("Falta \(element)", line: line)
+        }
+        return element
+    }
+
+    private func tap(_ name: String, line: UInt = #line) { find(app.buttons[name].firstMatch, line: line).tap() }
+
+    private func fill(_ name: String, _ text: String, secret: Bool = false, line: UInt = #line) {
+        let field = find(secret ? app.secureTextFields[name] : app.textFields[name].exists ? app.textFields[name] : app.textViews[name], line: line)
+        field.tap()
+        field.typeText(text)
+    }
+
+    /// What the server wrote, read from outside of the app.
+    private func written(_ name: String, _ text: String, line: UInt = #line) {
+        let file = folder.appendingPathComponent("salida/\(name)")
+        let end = Date().addingTimeInterval(20)
+        while Date() < end {
+            if (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == text { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        shot("falta-\(name)")
+        XCTFail("El servidor no escribió \(name)", line: line)
+    }
+
+    private func connected(line: UInt = #line) {
+        let state = app.staticTexts["estado"]
+        let done = expectation(for: NSPredicate(format: "label CONTAINS 'Conectado'"), evaluatedWith: state)
+        if XCTWaiter.wait(for: [done], timeout: 25) != .completed {
+            shot("sin-conexion")
+            XCTFail("No se conectó: \(state.exists ? state.label : "")", line: line)
+        }
+    }
+
+    private var terminal: XCUIElement { app.descendants(matching: .any)["terminal"].firstMatch }
+
+    /// iOS asks once whether the app may use Face ID.
+    private func allowFaceID() {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let question = system.alerts.firstMatch
+        if question.waitForExistence(timeout: 6) { question.buttons.element(boundBy: question.buttons.count - 1).tap() }
+    }
+
+    func testRecorrido() throws {
+        guard let path = ProcessInfo.processInfo.environment["TANATL_LAB"] else { throw XCTSkip("Necesita scripts/laboratorio.sh") }
+        folder = URL(fileURLWithPath: path)
+        let lab = try JSONDecoder().decode(Lab.self, from: Data(contentsOf: folder.appendingPathComponent("datos.json")))
+
+        app.launch()
+        allowFaceID()
+        _ = find(app.staticTexts["Bóveda SSH"], 30)
+        shot("01-boveda-vacia")
+
+        tap("Agregar servidor")
+        fill("Dirección", "127.0.0.1:\(lab.puerto)")
+        fill("Usuario", lab.usuario)
+        fill("Nombre · Opcional", "Servidor de prueba")
+        fill("Contraseña", lab.clave, secret: true)
+        shot("02-servidor")
+        tap("Conectar")
+        XCTAssertEqual(find(app.staticTexts["huella"], 20).label, lab.ecdsa)
+        shot("03-huella")
+        tap("La huella coincide · Conectar")
+
+        let server = find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Servidor de prueba'")).firstMatch, 25)
+        server.tap()
+        connected()
+        terminal.typeText("echo hola-$((40+2)) > \(path)/salida/uno\n")
+        written("uno", "hola-42")
+        shot("04-terminal")
+
+        // Control C from the row of keys, and Control plus a letter of the keyboard.
+        terminal.typeText("sleep 300\n")
+        tap("Interrumpir, Control C")
+        terminal.typeText("sleep 300\n")
+        tap("Control")
+        terminal.typeText("c")
+        terminal.typeText("echo libre > \(path)/salida/dos\n")
+        written("dos", "libre")
+        tap("Arriba")
+        tap("Fin de línea")
+        terminal.typeText("; echo flecha > \(path)/salida/tres\n")
+        written("tres", "flecha")
+
+        tap("Más opciones")
+        tap("Nueva terminal")
+        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Servidor de prueba'")).firstMatch).tap()
+        connected()
+        terminal.typeText("echo segunda > \(path)/salida/cuatro\n")
+        written("cuatro", "segunda")
+        XCTAssertTrue(app.buttons["Sesión Servidor de prueba 1"].exists && app.buttons["Sesión Servidor de prueba 2"].exists)
+        shot("05-pestanas")
+        tap("Volver sin cerrar la sesión")
+
+        tap("Llaves")
+        tap("Crear una llave")
+        tap("Crear")
+        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'iPhone'")).firstMatch).tap()
+        tap("Instalar")
+        let used = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 servidor'")).firstMatch
+        _ = find(used, 30)
+        shot("06-llaves")
+
+        tap("Comandos")
+        tap("Agregar comando")
+        fill("Nombre", "Escribir")
+        fill("Comando", "echo guardado > \(path)/salida/cinco")
+        let run = app.switches["Ejecutar al tocarlo"].firstMatch
+        run.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        shot("07-comando")
+        tap("Guardar")
+        tap("Servidores")
+        find(app.buttons.matching(NSPredicate(format: "label CONTAINS '·  Llave'")).firstMatch).tap()
+        connected()
+        tap("Comandos guardados")
+        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Escribir'")).firstMatch).tap()
+        written("cinco", "guardado")
+        tap("Volver sin cerrar la sesión")
+
+        tap("Huellas")
+        find(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", lab.ecdsa)).firstMatch).tap()
+        _ = find(app.alerts["La huella coincide"], 20)
+        shot("08-huella")
+        app.alerts.buttons["Entendido"].tap()
+
+        // Locking hides everything. The sessions stay open.
+        tap("Más opciones")
+        tap("Bloquear ahora")
+        _ = find(app.staticTexts["Bóveda bloqueada"])
+        shot("09-bloqueada")
+        XCTAssertFalse(app.staticTexts["Bóveda SSH"].exists)
+        tap("Desbloquear")
+        _ = find(app.staticTexts["Bóveda SSH"], 30)
+        tap("Servidores")
+        tap("Volver a las terminales, 3 sesiones")
+        connected()
+        shot("10-de-vuelta")
+        tap("Volver sin cerrar la sesión")
+
+        // The vault is still there after the process ends.
+        app.terminate()
+        app.launch()
+        _ = find(app.staticTexts["Bóveda SSH"], 30)
+        _ = find(app.buttons.matching(NSPredicate(format: "label CONTAINS '·  Llave'")).firstMatch)
+        try respaldo()
+    }
+
+    private func respaldo() throws {
+        let password = "respaldo-\(Int.random(in: 100_000...999_999))"
+        tap("Más opciones")
+        tap("Guardar respaldo cifrado")
+        fill("Contraseña del respaldo", password, secret: true)
+        fill("Repite la contraseña", password, secret: true)
+        tap("Guardar")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        shot("11-guardar-respaldo")
+    }
+}

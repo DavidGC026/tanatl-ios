@@ -1,0 +1,275 @@
+import SwiftUI
+import UIKit
+
+private struct TerminalHost: UIViewRepresentable {
+    let session: TerminalSession
+    func makeUIView(context: Context) -> ServerTerminalView {
+        session.fitFont()
+        return session.view
+    }
+    func updateUIView(_ view: ServerTerminalView, context: Context) {}
+}
+
+struct TerminalScreen: View {
+    @EnvironmentObject private var terminals: Terminals
+    @EnvironmentObject private var vault: Vault
+    @State private var ask: Ask?
+    @State private var choosing: Choosing?
+
+    fileprivate enum Choosing: Identifiable {
+        case snippet, server
+        var id: Self { self }
+    }
+
+    var body: some View {
+        if let session = terminals.current {
+            VStack(spacing: 0) {
+                TerminalHeader(session: session, choosing: $choosing, close: close)
+                if terminals.all.count > 1 { tabs }
+                TerminalHost(session: session).id(session.id).background(Dvg.base)
+                TerminalFooter(session: session, close: close).id(session.id)
+            }
+            .background(Dvg.rail.ignoresSafeArea())
+            .asking($ask)
+            .sheet(item: $choosing) { item in
+                Group {
+                    switch item {
+                    case .snippet: SnippetChooser { session.run($0) }
+                    case .server: ServerChooser { terminals.open($0, startup: vault.content.host($0.id).startup) }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Dvg.rail)
+            }
+        }
+    }
+
+    private var tabs: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(terminals.all) { item in
+                        TerminalTab(session: item, current: item.id == terminals.active) { close(item) }.id(item.id)
+                    }
+                    IconButton(icon: "plus", name: "Nueva terminal", tint: Dvg.gold) { choosing = .server }
+                }
+                .padding(.horizontal, 8)
+            }
+            .onChange(of: terminals.active, initial: true) { _, now in if let now { reader.scrollTo(now) } }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func close(_ session: TerminalSession) {
+        guard session.live else { return terminals.close(session) }
+        ask = Ask(title: "Cerrar «\(terminals.title(session))»", text: "Se detendrán los programas que no corran en segundo plano o en tmux.",
+                  button: "Cerrar sesión", destructive: true) { terminals.close(session) }
+    }
+}
+
+private struct TerminalTab: View {
+    @EnvironmentObject private var terminals: Terminals
+    @ObservedObject var session: TerminalSession
+    let current: Bool
+    let close: () -> Void
+
+    var body: some View {
+        let name = terminals.title(session)
+        Button { terminals.active = session.id } label: {
+            HStack(spacing: 8) {
+                Circle().fill(session.state == .open ? Dvg.gold : session.state == .ended ? Dvg.danger : Dvg.muted).frame(width: 8, height: 8)
+                Text(name).font(.subheadline.weight(current ? .semibold : .regular)).foregroundStyle(current ? Dvg.ivory : Dvg.soft)
+                    .lineLimit(1).frame(maxWidth: 150)
+            }
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background(current ? Dvg.wine : Dvg.card, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .accessibilityLabel("Sesión \(name)")
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .contextMenu { Button(role: .destructive, action: close) { Label("Cerrar esta sesión", systemImage: "xmark") } }
+    }
+}
+
+private struct TerminalHeader: View {
+    @EnvironmentObject private var terminals: Terminals
+    @ObservedObject var session: TerminalSession
+    @Binding var choosing: TerminalScreen.Choosing?
+    let close: (TerminalSession) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            IconButton(icon: "chevron.left", name: "Volver sin cerrar la sesión") { terminals.showing = false }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(terminals.title(session)).font(.headline).foregroundStyle(Dvg.ivory).lineLimit(1)
+                Text(session.server.detail + "  ·  " + state).font(.caption).foregroundStyle(session.state == .open ? Dvg.gold : Dvg.muted).lineLimit(1)
+                    .accessibilityIdentifier("estado")
+            }
+            Spacer(minLength: 4)
+            IconButton(icon: "bolt.fill", name: "Comandos guardados", tint: Dvg.gold) { choosing = .snippet }
+            IconButton(icon: "doc.on.clipboard", name: "Pegar") { session.paste() }
+            Menu {
+                Button { choosing = .server } label: { Label("Nueva terminal", systemImage: "plus") }
+                if !session.live { Button { session.connect() } label: { Label("Reconectar", systemImage: "arrow.clockwise") } }
+                Button { session.zoom(1) } label: { Label("Aumentar letra", systemImage: "textformat.size.larger") }
+                Button { session.zoom(-1) } label: { Label("Reducir letra", systemImage: "textformat.size.smaller") }
+                Button(role: .destructive) { close(session) } label: { Label("Cerrar esta sesión", systemImage: "xmark") }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 19, weight: .semibold)).foregroundStyle(Dvg.soft).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Más opciones")
+        }
+        .padding(.horizontal, 4)
+        .frame(minHeight: 52)
+    }
+
+    private var state: String {
+        switch session.state {
+        case .ready, .connecting: return "Conectando…"
+        case .open: return "Conectado"
+        case .ended: return "Desconectado"
+        }
+    }
+}
+
+/// The notices of the session and the keys that the keyboard of the iPhone does not have.
+private struct TerminalFooter: View {
+    @ObservedObject var session: TerminalSession
+    let close: (TerminalSession) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let text = session.waiting {
+                notice("El texto tiene \(text.split(whereSeparator: \.isNewline).count) líneas. El servidor puede ejecutar cada una al pegarlas.") {
+                    Button("Pegar") {
+                        session.waiting = nil
+                        session.insert(text)
+                    }.buttonStyle(PillStyle(wide: true))
+                    Button("Cancelar") { session.waiting = nil }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
+                }
+            } else if session.state == .ended {
+                notice(session.failure ?? "La sesión terminó.") {
+                    Button("Reconectar") { session.connect() }.buttonStyle(PillStyle(wide: true))
+                    Button("Cerrar") { close(session) }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
+                }
+            }
+            keys
+        }
+        // The keyboard appears when this session opens or its tab is chosen, not when another one changes.
+        .onChange(of: session.state) { _, now in if now == .open { _ = session.view.becomeFirstResponder() } }
+        .onAppear { if session.state == .open { _ = session.view.becomeFirstResponder() } }
+    }
+
+    private func notice<Buttons: View>(_ text: String, @ViewBuilder buttons: () -> Buttons) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(text).foregroundStyle(Dvg.ivory).accessibilityIdentifier("aviso")
+            HStack(spacing: 8, content: buttons)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Dvg.card)
+    }
+
+    private var keys: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                key("Esc", "Escape") { session.press(.escape) }
+                key("Tab", "Tabulador") { session.press(.tab) }
+                key("Ctrl", "Control", on: session.ctrl) { session.ctrl.toggle() }
+                key("Alt", "Alt", on: session.alt) { session.alt.toggle() }
+                key("Ctrl+C", "Interrumpir, Control C") { session.press(.interrupt) }
+                Group {
+                    key("←", "Izquierda") { session.press(.left) }
+                    key("↑", "Arriba") { session.press(.up) }
+                    key("↓", "Abajo") { session.press(.down) }
+                    key("→", "Derecha") { session.press(.right) }
+                }
+                .buttonRepeatBehavior(.enabled)
+                ForEach([("/", "Diagonal"), ("-", "Guion"), ("|", "Barra vertical"), ("~", "Tilde")], id: \.0) { item in
+                    key(item.0, item.1) { session.view.insertText(item.0) }
+                }
+                key("Inicio", "Inicio de línea") { session.press(.home) }
+                key("Fin", "Fin de línea") { session.press(.end) }
+                Group {
+                    key("RePág", "Página anterior") { session.press(.pageUp) }
+                    key("AvPág", "Página siguiente") { session.press(.pageDown) }
+                }
+                .buttonRepeatBehavior(.enabled)
+                IconButton(icon: "keyboard.chevron.compact.down", name: "Ocultar teclado") { _ = session.view.resignFirstResponder() }
+            }
+            .padding(.horizontal, 6)
+        }
+        .frame(height: 48)
+    }
+
+    private func key(_ text: String, _ name: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Dvg.base : Dvg.ivory)
+                .padding(.horizontal, 9).frame(minWidth: 44, minHeight: 44)
+                .background(on ? Dvg.gold : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct SnippetChooser: View {
+    @EnvironmentObject private var vault: Vault
+    @Environment(\.dismiss) private var dismiss
+    let choose: (Snippet) -> Void
+
+    var body: some View {
+        Chooser(title: "Comandos guardados",
+                hint: vault.content.snippets.isEmpty ? "Todavía no hay comandos. Agrégalos en la bóveda, en Comandos."
+                    : "Los que tienen ▷ se ejecutan al tocarlos. Los demás solo se escriben.") {
+            ForEach(vault.content.snippets.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { item in
+                Tile(icon: item.run ? "play.fill" : "bolt.fill", title: item.name, detail: item.command, mono: true) {
+                    dismiss()
+                    choose(item)
+                }
+            }
+        }
+    }
+}
+
+private struct ServerChooser: View {
+    @EnvironmentObject private var vault: Vault
+    @Environment(\.dismiss) private var dismiss
+    let choose: (Server) -> Void
+
+    var body: some View {
+        Chooser(title: "Nueva terminal", hint: "") {
+            ForEach(vault.content.servers) { item in
+                Tile(icon: "server.rack", title: item.label, detail: item.detail) {
+                    dismiss()
+                    choose(item)
+                }
+            }
+        }
+    }
+}
+
+private struct Chooser<Rows: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let hint: String
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !hint.isEmpty { Text(hint).font(.subheadline).foregroundStyle(Dvg.soft).padding(.bottom, 4) }
+                    rows()
+                }
+                .padding(14)
+            }
+            .background(Dvg.rail)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
+        }
+    }
+}

@@ -1,0 +1,22 @@
+# Nunca se publican: respaldos, llaves, contraseñas, firmas y encargos internos.
+*.tanatlvault
+*.pem
+*.key
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+id_*
+*.env
+.env*
+.terminos-privados
+ENCARGO*.md
+# Resultados
+*.ipa
+*.xcresult
+build/
+DerivedData/
+.swiftpm/
+xcuserdata/
+.DS_Store
+__pycache__/

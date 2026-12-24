@@ -281,6 +281,64 @@ final class SshTests: XCTestCase {
         XCTAssertNil(first.advice)
     }
 
+    @MainActor func testTellsWhenACommandEnds() async throws {
+        let (lab, _) = try Lab.open()
+        _ = try? await outside(lab, "tmux kill-session -t '=tanatl-7'")
+        let session = TerminalSession(server: lab.server, settings: HostSettings(persistent: true), number: 7)
+        var ends = 0
+        session.finished = { ends += 1 }
+        defer { session.close() }
+        session.connect()
+        try await wait("conexión") { session.state == .open }
+        enter(session, "echo listo-$((40+2))")
+        try await wait("la terminal") { self.screen(session).contains("listo-42") }
+
+        session.watch()
+        try await wait("saber que no hay nada") { !session.watching }
+        guard case .note(let text) = session.advice else { return XCTFail("Falta la explicación") }
+        XCTAssertTrue(text.hasPrefix("No hay nada corriendo"), text)
+        XCTAssertEqual(ends, 0)
+
+        // A list of commands counts as one.
+        enter(session, "for n in 1 2 3 4 5 6; do sleep 1; done; echo ya-$((1+1))")
+        try await Task.sleep(for: .seconds(1))
+        session.watch()
+        XCTAssertNil(session.advice)
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(ends, 0)
+        XCTAssertTrue(session.watching)
+        try await wait("el aviso") { ends == 1 }
+        XCTAssertTrue(screen(session).contains("ya-2"))
+        XCTAssertFalse(session.watching)
+
+        // The connection is lost, and the command ends before the tab comes back.
+        enter(session, "sleep 5")
+        try await Task.sleep(for: .seconds(1))
+        session.watch()
+        try await Task.sleep(for: .seconds(2))
+        session.awake = false
+        let status = try await outside(lab, signal("KILL", "tanatl-7"))
+        XCTAssertEqual(status, 0)
+        try await wait("el corte") { session.retrying }
+        XCTAssertTrue(session.watching)
+        try await Task.sleep(for: .seconds(5))
+        XCTAssertEqual(ends, 1)
+        session.awake = true
+        try await wait("el aviso al volver") { ends == 2 }
+        XCTAssertNil(session.advice)
+
+        // Without the bell, nothing is said.
+        enter(session, "sleep 4")
+        try await Task.sleep(for: .seconds(1))
+        session.watch()
+        session.unwatch()
+        try await Task.sleep(for: .seconds(8))
+        XCTAssertEqual(ends, 2)
+        XCTAssertNil(session.advice)
+        enter(session, "exit")
+        try await wait("la salida") { session.state == .ended }
+    }
+
     @MainActor func testServerWithoutTmux() async throws {
         let (lab, _) = try Lab.open()
         // It is a link of Homebrew on a computer that disappears after the tests.
@@ -296,6 +354,9 @@ final class SshTests: XCTestCase {
         session.offerInstall()
         XCTAssertEqual(session.advice, .installing)
         try await wait("comando escrito") { self.screen(session).contains("brew install tmux") }
+        session.watch()
+        XCTAssertFalse(session.watching)
+        if case .note(let text) = session.advice { XCTAssertTrue(text.contains("sesión persistente"), text) } else { XCTFail("Falta la explicación") }
         session.press(.interrupt)
         enter(session, "kill -9 $PPID")
         try await wait("corte") { session.state == .ended }

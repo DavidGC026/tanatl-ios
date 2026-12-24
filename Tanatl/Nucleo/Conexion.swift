@@ -117,7 +117,8 @@ final class SshConnection: @unchecked Sendable {
     }
 
     /// Runs a script with `sh`. It travels by standard input, so any login shell works. Returns its exit status.
-    func run(_ script: String) async throws -> Int {
+    /// Without a `limit` it can take hours. Cancelling the task closes its channel.
+    func run(_ script: String, limit: TimeAmount? = .seconds(20)) async throws -> Int {
         let status = channel.eventLoop.makePromise(of: Int.self)
         let child: Channel
         do {
@@ -126,23 +127,40 @@ final class SshConnection: @unchecked Sendable {
             status.fail(error)
             throw error
         }
-        let limit = child.eventLoop.scheduleTask(in: .seconds(20)) { child.close(promise: nil) }
-        defer { limit.cancel() }
-        return try await status.futureResult.get()
+        let end = limit.map { child.eventLoop.scheduleTask(in: $0) { child.close(promise: nil) } }
+        defer { end?.cancel() }
+        return try await withTaskCancellationHandler { try await status.futureResult.get() } onCancel: { child.close(promise: nil) }
     }
 
     /// SSH does not let this user reach the ports of the server.
     struct Forbidden: Error {}
 
-    /// A channel to a port of the server itself. Nil when nothing there greets as a desktop.
+    /// A channel to a desktop of the server itself, in a port or shared by Tanatl. Nil when nothing there greets as one.
     func line(to port: Int) async throws -> PortLine? {
+        let found: PortLine?
+        if port == RemoteDesktop.shared { found = try await program("tanatl --desktop-link", mark: "@@tanatl:vnc", greeting: 12) } else {
+            let here = try SocketAddress(ipAddress: "127.0.0.1", port: 0)
+            found = try await stream(.directTCPIP(.init(targetHost: "127.0.0.1", targetPort: port, originatorAddress: here)), port: port, greeting: 12)
+        }
+        guard let line = found else { return nil }
+        if Rfb.version(line.banner) != nil { return line }
+        line.close()
+        return nil
+    }
+
+    /// Runs a program and talks to it. What the shell of the account prints comes before the line that ends with `mark`.
+    /// Nil when the program is not there.
+    func program(_ command: String, mark: String, greeting: Int = 0) async throws -> PortLine? {
+        try await stream(.session, command: command, mark: mark, port: 0, greeting: greeting)
+    }
+
+    private func stream(_ type: SSHChannelType, command: String? = nil, mark: String? = nil, port: Int, greeting size: Int) async throws -> PortLine? {
         let greeting = channel.eventLoop.makePromise(of: String.self)
         let queue = ByteQueue()
         let child: Channel
         do {
-            let here = try SocketAddress(ipAddress: "127.0.0.1", port: 0)
-            child = try await session(.directTCPIP(.init(targetHost: "127.0.0.1", targetPort: port, originatorAddress: here))) { child in
-                try child.pipeline.syncOperations.addHandler(LineHandler(greeting: greeting, queue: queue))
+            child = try await session(type) { child in
+                try child.pipeline.syncOperations.addHandler(LineHandler(command: command, mark: mark, size: size, greeting: greeting, queue: queue))
                 child.setOption(ChannelOptions.autoRead, value: false).whenFailure { child.pipeline.fireErrorCaught($0) }
             }
         } catch {
@@ -154,7 +172,7 @@ final class SshConnection: @unchecked Sendable {
         // Something that never greets would keep this waiting.
         let limit = child.eventLoop.scheduleTask(in: .seconds(6)) { child.close(promise: nil) }
         defer { limit.cancel() }
-        guard let banner = try? await greeting.futureResult.get(), Rfb.version(banner) != nil else {
+        guard let banner = try? await greeting.futureResult.get() else {
             child.close(promise: nil)
             return nil
         }
@@ -465,10 +483,10 @@ private final class ScriptHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 }
 
-/// A channel to a port of the server. Every method can be called from any thread and does nothing after the end.
+/// A channel to a port or a program of the server. Every method can be called from any thread and does nothing after the end.
 final class PortLine: @unchecked Sendable {
     let port: Int
-    /// The first twelve bytes, which are not in the queue.
+    /// The first bytes, which are not in the queue.
     let banner: String
     let queue: ByteQueue
     private let channel: Channel
@@ -492,28 +510,50 @@ final class PortLine: @unchecked Sendable {
 
 private final class LineHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = SSHChannelData
+    private let command: String?
+    private var mark: [UInt8]?
+    private let size: Int
     private var greeting: EventLoopPromise<String>?
     private let queue: ByteQueue
     private var first: [UInt8] = []
+    private var noise = 0
 
-    init(greeting: EventLoopPromise<String>, queue: ByteQueue) {
+    /// `greeting` receives the first `size` bytes after the line that ends with `mark`.
+    init(command: String?, mark: String?, size: Int, greeting: EventLoopPromise<String>, queue: ByteQueue) {
+        self.command = command
+        self.mark = mark.map { Array($0.utf8) }
+        self.size = size
         self.greeting = greeting
         self.queue = queue
     }
 
     func channelActive(context: ChannelHandlerContext) {
+        if let command { context.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true), promise: nil) }
         context.fireChannelActive()
         context.read()
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        guard case .byteBuffer(let buffer) = unwrapInboundIn(data).data else { return }
+        let part = unwrapInboundIn(data)
+        // The errors of a program are not part of what it says.
+        guard part.type == .channel, case .byteBuffer(let buffer) = part.data else { return }
         guard greeting != nil else { return queue.feed(Array(buffer.readableBytesView)) }
         first += buffer.readableBytesView
-        guard first.count >= 12 else { return }
-        queue.feed(Array(first.dropFirst(12)))
-        greeting?.succeed(String(decoding: first.prefix(12), as: UTF8.self))
+        if mark != nil { skipNoise() }
+        if noise + first.count > 64 * 1024 { return context.close(promise: nil) }
+        guard mark == nil, first.count >= size else { return }
+        queue.feed(Array(first.dropFirst(size)))
+        greeting?.succeed(String(decoding: first.prefix(size), as: UTF8.self))
         greeting = nil
+    }
+
+    private func skipNoise() {
+        while let mark, let end = first.firstIndex(of: 10) {
+            let line = first[..<end].last == 13 ? first[..<(end - 1)] : first[..<end]
+            if line.suffix(mark.count).elementsEqual(mark) { self.mark = nil }
+            noise += end + 1
+            first.removeSubrange(...end)
+        }
     }
 
     func channelReadComplete(context: ChannelHandlerContext) {
@@ -524,6 +564,7 @@ private final class LineHandler: ChannelInboundHandler, @unchecked Sendable {
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         if let event = event as? ChannelEvent, event == .inputClosed { context.close(promise: nil) }
+        else if event is ChannelFailureEvent { context.close(promise: nil) }
         else { context.fireUserInboundEventTriggered(event) }
     }
 

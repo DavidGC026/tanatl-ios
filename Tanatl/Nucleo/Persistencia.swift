@@ -36,6 +36,35 @@ enum Tmux {
         """
     }
 
+    /// A script for `sh` that waits until the shell of a session is free again. It ends with 0 when a program ended, with 12 when none was
+    /// running and with 13 without the session. Two checks in a row avoid the moment between two commands of a list.
+    static func watch(_ name: String) -> String {
+        """
+        \(folders)
+        pid=$(tmux display-message -p -t '=\(name):' '#{pane_pid}' 2>/dev/null) && [ -n "$pid" ] || exit 13
+        free() {
+          kill -0 "$pid" 2>/dev/null || return 0
+          if [ -r "/proc/$pid/stat" ] && read -r s < "/proc/$pid/stat"; then
+            set -- ${s##*) }
+            set -- "$1" "$3" "$6"
+          else
+            set -- $(ps -o state= -o pgid= -o tpgid= -p "$pid" 2>/dev/null)
+          fi
+          case $1 in R*) return 1 ;; esac
+          [ "$2" = "$3" ]
+        }
+        if free; then sleep 1; free && exit 12; fi
+        n=0
+        while :; do
+          sleep 2
+          if free; then sleep 2; free && exit 0; fi
+          n=$((n + 1))
+          [ $((n % 30)) = 0 ] && { echo . || exit 1; }
+        done
+
+        """
+    }
+
     static func found(_ status: Int) -> Found {
         if status == 10 { return .running }
         if status == 11 { return .ready }

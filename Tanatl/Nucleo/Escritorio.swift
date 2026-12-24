@@ -1,6 +1,7 @@
 import Foundation
 
-/// The desktop of a server. VNC travels in a channel of the SSH connection to 127.0.0.1 of the server, so no port is opened.
+/// The desktop of a server. VNC travels in a channel of the SSH connection, to a program of the server or to its 127.0.0.1,
+/// so no port is opened.
 @MainActor final class RemoteDesktop: ObservableObject {
     enum State: Equatable {
         case searching, password(wrong: Bool), open(name: String)
@@ -13,6 +14,8 @@ import Foundation
 
     /// Display :0 of a VNC server uses 5900, :1 uses 5901 and so on.
     nonisolated static let ports = 5900...5910
+    /// Stands for the desktop that Tanatl shares on a computer. It listens on a private socket, not on a port.
+    nonisolated static let shared = 0
 
     let server: Server
     let view = DesktopView()
@@ -63,10 +66,10 @@ import Foundation
         }
     }
 
-    /// Every port is tried at once inside the same connection. The channels stay open until one is chosen.
+    /// Every place is tried at once inside the same connection. The channels stay open until one is chosen.
     private func find(_ connection: SshConnection, _ mine: Int) async throws {
         let (lines, closed) = await withTaskGroup(of: (PortLine?, Bool).self) { group in
-            for port in RemoteDesktop.ports {
+            for port in [RemoteDesktop.shared] + RemoteDesktop.ports {
                 group.addTask {
                     do { return (try await connection.line(to: port), false) } catch { return (nil, error is SshConnection.Forbidden) }
                 }

@@ -43,6 +43,7 @@ struct RootView: View {
             else if terminals.showing, terminals.current != nil { TerminalScreen() }
             else { VaultScreen(received: $received) }
         }
+        .overlay(alignment: .top) { if vault.phase == .open { FinishedNotice() } }
         .task { await vault.unlock() }
         .onChange(of: phase == .active && vault.phase == .open, initial: true) { _, now in
             terminals.awake = now

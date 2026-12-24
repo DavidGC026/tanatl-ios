@@ -28,6 +28,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Tanatl usa la cámara para leer el código que muestra Tanatl para PC.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Tanatl usa Face ID para abrir la bóveda con tus servidores, contraseñas y llaves.</string>
 	<key>NSLocalNetworkUsageDescription</key>

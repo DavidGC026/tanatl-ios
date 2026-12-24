@@ -108,11 +108,17 @@ struct DesktopScreen: View {
 
     private var status: String {
         switch desktop.state {
-        case .open(let name): return (mode == .watch ? "Solo ver" : "Conectado") + "  ·  " + (name.isEmpty ? "Puerto \(desktop.port ?? 0)" : name)
+        case .open(let name): return (mode == .watch ? "Solo ver" : "Conectado") + "  ·  " + (name.isEmpty ? place : name)
         case .ended where desktop.retrying: return "Reconectando…"
         case .ended, .missing: return "Sin conexión"
         case .searching, .several, .password: return "Conectando…"
         }
+    }
+
+    private var place: String { desktop.port == RemoteDesktop.shared ? "Tanatl para PC" : "Puerto \(desktop.port ?? 0)" }
+
+    private func title(_ port: Int) -> String {
+        port == RemoteDesktop.shared ? "Compartido con Tanatl para PC" : "Pantalla :\(port - RemoteDesktop.ports.lowerBound)  ·  Puerto \(String(port))"
     }
 
     private var gestures: String {
@@ -159,7 +165,7 @@ struct DesktopScreen: View {
         case .several(let ports):
             message("EscritorioRemoto", "Hay \(ports.count) escritorios", "Elige cuál quieres ver.") {
                 ForEach(ports, id: \.self) { port in
-                    Button { desktop.choose(port) } label: { Label("Pantalla :\(port - RemoteDesktop.ports.lowerBound)  ·  Puerto \(String(port))", systemImage: "display") }
+                    Button { desktop.choose(port) } label: { Label(title(port), systemImage: "display") }
                         .buttonStyle(PillStyle(wide: true))
                 }
             }
@@ -171,7 +177,7 @@ struct DesktopScreen: View {
             }
         case .missing:
             message("EscritorioNoDisponible", "No hay un escritorio disponible",
-                    "«\(desktop.server.label)» no tiene un servidor VNC activo entre los puertos 5900 y 5910. Actívalo ahí y vuelve a intentar: por ejemplo, TigerVNC o wayvnc en Linux, o Compartir pantalla en una Mac. Basta con que escuche en 127.0.0.1, sin abrir puertos.") {
+                    "Si «\(desktop.server.label)» tiene Tanatl para PC, abre ahí Centro de control → Conectar celular y activa «Compartir el escritorio».\n\nTambién sirve un servidor VNC entre los puertos 5900 y 5910: TigerVNC, o Compartir pantalla en una Mac. Basta con que escuche en 127.0.0.1, sin abrir puertos.") {
                 again
                 leave
             }

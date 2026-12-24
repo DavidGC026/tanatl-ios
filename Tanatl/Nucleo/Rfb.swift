@@ -60,6 +60,17 @@ final class ByteQueue: @unchecked Sendable {
         if now { work() }
     }
 
+    /// Waits for a whole line. Meant for the few short answers of a program.
+    func line(max: Int) throws -> String {
+        var bytes: [UInt8] = [], next: UInt8 = 0
+        while true {
+            _ = try read(&next, 1)
+            if next == 10 { return String(decoding: bytes, as: UTF8.self) }
+            guard bytes.count < max else { throw Problem("El servidor respondió algo que esta versión de Tanatl no entiende.") }
+            bytes.append(next)
+        }
+    }
+
     /// Waits for something and returns how much it wrote, up to `count`.
     fileprivate func read(_ target: UnsafeMutablePointer<UInt8>, _ count: Int) throws -> Int {
         lock.lock()

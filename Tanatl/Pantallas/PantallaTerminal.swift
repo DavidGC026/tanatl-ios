@@ -114,6 +114,9 @@ private struct TerminalHeader: View {
                     if session.safe {
                         Image(systemName: "infinity").font(.caption.bold()).foregroundStyle(Dvg.gold).accessibilityLabel("Sesión persistente")
                     }
+                    if session.watching {
+                        Image(systemName: "bell.fill").font(.caption).foregroundStyle(Dvg.gold).accessibilityLabel("Avisará al terminar")
+                    }
                 }
             }
             Spacer(minLength: 4)
@@ -121,6 +124,8 @@ private struct TerminalHeader: View {
             IconButton(icon: "doc.on.clipboard", name: "Pegar") { session.paste() }
             Menu {
                 Button { choosing = .server } label: { Label("Nueva terminal", systemImage: "plus") }
+                if session.watching { Button { session.unwatch() } label: { Label("Quitar el aviso", systemImage: "bell.slash") } }
+                else if session.state == .open { Button { session.watch() } label: { Label("Avisarme cuando termine", systemImage: "bell") } }
                 if !session.live { Button { session.connect() } label: { Label("Reconectar", systemImage: "arrow.clockwise") } }
                 Button { session.zoom(1) } label: { Label("Aumentar letra", systemImage: "textformat.size.larger") }
                 Button { session.zoom(-1) } label: { Label("Reducir letra", systemImage: "textformat.size.smaller") }
@@ -183,10 +188,8 @@ private struct TerminalFooter: View {
                         Button("Volver a abrir") { session.reopen() }.buttonStyle(PillStyle(wide: true))
                         Button("Ahora no") { session.dismissAdvice() }.buttonStyle(PillStyle(tint: Dvg.soft, wide: true))
                     }
-                case .replaced:
-                    notice("Tu sesión anterior ya no estaba en el servidor. Se abrió una nueva.") {
-                        Button("Entendido") { session.dismissAdvice() }.buttonStyle(PillStyle(wide: true))
-                    }
+                case .replaced: note("Tu sesión anterior ya no estaba en el servidor. Se abrió una nueva.")
+                case .note(let text): note(text)
                 }
             }
             keys
@@ -194,6 +197,10 @@ private struct TerminalFooter: View {
         // The keyboard appears when this session opens or its tab is chosen, not when another one changes.
         .onChange(of: session.state) { _, now in if now == .open { _ = session.view.becomeFirstResponder() } }
         .onAppear { if session.state == .open { _ = session.view.becomeFirstResponder() } }
+    }
+
+    private func note(_ text: String) -> some View {
+        notice(text) { Button("Entendido") { session.dismissAdvice() }.buttonStyle(PillStyle(wide: true)) }
     }
 
     private func notice<Buttons: View>(_ text: String, image: String? = nil, @ViewBuilder buttons: () -> Buttons) -> some View {
@@ -301,6 +308,41 @@ private struct Chooser<Rows: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
+        }
+    }
+}
+
+/// Says that a command ended, on any screen of the app.
+struct FinishedNotice: View {
+    @EnvironmentObject private var terminals: Terminals
+    @EnvironmentObject private var desktops: Desktops
+
+    var body: some View {
+        if let session = terminals.finished.first {
+            let here = desktops.current == nil && terminals.showing && terminals.active == session.id
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(Dvg.gold).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Terminó el comando").font(.subheadline.weight(.semibold)).foregroundStyle(Dvg.ivory)
+                    Text(terminals.title(session)).font(.footnote).foregroundStyle(Dvg.soft).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button(here ? "Entendido" : "Ver") {
+                    terminals.seen(session)
+                    guard !here else { return }
+                    desktops.close()
+                    terminals.show(session)
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Dvg.gold).frame(minWidth: 44, minHeight: 44)
+                if !here { IconButton(icon: "xmark", name: "Quitar aviso") { terminals.seen(session) } }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .padding(.vertical, 6)
+            .background(Dvg.wine, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 12)
+            .padding(.top, 56)
+            .frame(maxWidth: 520)
         }
     }
 }

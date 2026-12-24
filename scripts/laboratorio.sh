@@ -80,4 +80,19 @@ nohup node "$(dirname "$0")/nube.mjs" "$lab" 8443 > "$lab/nube.log" 2>&1 < /dev/
 for _ in $(seq 20); do [[ -f "$lab/nube.listo" ]] && break; sleep 0.5; done
 [[ -f "$lab/nube.listo" ]] || { cat "$lab/nube.log"; exit 1; }
 curl -sS --cacert "$lab/autoridad.crt" -o /dev/null -w 'La nube de prueba respondió %{http_code}\n' https://localhost:8443/
+
+# Una PC con Tanatl: otro servidor SSH, su propio programa «tanatl», una llave de un solo uso y un escritorio sin contraseña.
+mkdir -p "$lab/bin"
+install -m 755 "$(dirname "$0")/tanatl-pc.sh" "$lab/bin/tanatl"
+ssh-keygen -q -t ed25519 -N '' -C laboratorio -f "$lab/host_pc"
+ssh-keygen -q -t ed25519 -N '' -C codigo -f "$lab/llaves/codigo"
+sed -e '/^HostKey/d' -e 's/^Port .*/Port 2224/' -e 's/sshd\.pid/sshd-pc.pid/' "$lab/sshd_config" > "$lab/sshd_pc"
+echo "HostKey $lab/host_pc" >> "$lab/sshd_pc"
+sudo /usr/sbin/sshd -f "$lab/sshd_pc" -E "$lab/sshd.log"
+echo "restrict,command=\"$lab/bin/tanatl --link-phone\" $(cat "$lab/llaves/codigo.pub")" |
+  sudo -H -u "$usuario" sh -c "cd && umask 077 && mkdir -p .ssh && cat >> .ssh/authorized_keys && echo 'PATH=\$PATH:$lab/bin' >> .zshenv"
+python3 "$(dirname "$0")/codigo.py" "$lab/llaves/codigo" "$(huella pc)" "$usuario" 2224 > "$lab/codigo.txt"
+nohup python3 "$(dirname "$0")/escritorio.py" 5923 "" "$lab/salida/escritorio-pc.txt" > "$lab/escritorio-pc.log" 2>&1 < /dev/null &
+for _ in $(seq 20); do grep -q listo "$lab/escritorio-pc.log" && break; sleep 0.5; done
+grep listo "$lab/escritorio-pc.log" || { cat "$lab/escritorio-pc.log"; exit 1; }
 echo "Servidor de prueba listo."

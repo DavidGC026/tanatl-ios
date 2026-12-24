@@ -51,7 +51,7 @@ final class ServerTerminalView: TerminalView {
 @MainActor final class TerminalSession: ObservableObject, Identifiable {
     enum State { case ready, connecting, open, ended }
     /// What the person should know about a persistent session.
-    enum Advice: Equatable { case missing(String), installing, replaced }
+    enum Advice: Equatable { case missing(String), installing, replaced, note(String) }
 
     let id = UUID()
     let server: Server
@@ -65,6 +65,9 @@ final class ServerTerminalView: TerminalView {
     /// The connection was lost and it is coming back on its own.
     @Published private(set) var retrying = false
     @Published private(set) var advice: Advice?
+    /// The person asked to know when the program in front ends.
+    @Published private(set) var watching = false
+    var finished: () -> Void = {}
     @Published var ctrl = false { didSet { if view.controlModifier != ctrl { view.controlModifier = ctrl } } }
     @Published var alt = false { didSet { if view.metaModifier != alt { view.metaModifier = alt } } }
     /// Text with several lines that waits for a confirmation.
@@ -81,6 +84,7 @@ final class ServerTerminalView: TerminalView {
     private var used = false
     private var tries = 0
     private var pause: Task<Void, Never>?
+    private var watcher: Task<Void, Never>?
     private var connection: SshConnection?
     private var shell: SshShell?
     private var attempt = 0
@@ -154,6 +158,8 @@ final class ServerTerminalView: TerminalView {
                 retrying = false
                 tries = 0
                 greet()
+                // A session that is new has nothing to wait for.
+                if watching { if advice == .replaced { watching = false } else { follow(again: true) } }
             } catch {
                 if mine == attempt { end(SshConnection.message(error), lost: SshConnection.isPassing(error)) }
             }
@@ -197,6 +203,7 @@ final class ServerTerminalView: TerminalView {
 
     private func end(_ reason: String?, lost: Bool = false) {
         if state == .open { expected = lost && safe }
+        watcher?.cancel()
         pause?.cancel()
         connection?.close()
         connection = nil
@@ -207,6 +214,42 @@ final class ServerTerminalView: TerminalView {
         alt = false
         retrying = lost && safe && expected
         if retrying, awake { wait() }
+        if !retrying { watching = false }
+    }
+
+    /// Tells the person when the program in front ends. The server waits, so the iPhone does not ask again and again.
+    func watch() {
+        guard state == .open, !watching else { return }
+        guard safe else {
+            return advice = .note("Para avisarte, esta terminal necesita una sesión persistente. Actívala en la bóveda, en Ajustes de la terminal, y vuelve a abrirla.")
+        }
+        advice = nil
+        watching = true
+        follow(again: false)
+    }
+
+    func unwatch() {
+        watching = false
+        watcher?.cancel()
+    }
+
+    private func follow(again: Bool) {
+        guard let connection else { return }
+        let mine = attempt
+        watcher = Task { [weak self, number] in
+            let status = try? await connection.run(Tmux.watch(Tmux.name(number)), limit: nil)
+            // A lost connection says it a moment later. Then the tab returns and waits again.
+            if status == nil { try? await Task.sleep(for: .seconds(1)) }
+            guard let self, !Task.isCancelled, mine == self.attempt, self.watching, self.state == .open else { return }
+            self.watching = false
+            switch status {
+            case 0: self.finished()
+            case 12, 13:
+                if again { self.finished() }
+                else { self.advice = .note("No hay nada corriendo en esta terminal. Inicia un comando y vuelve a pedir el aviso.") }
+            default: self.advice = .note("El servidor no permitió esperar a que termine.")
+            }
+        }
     }
 
     /// The first attempt is quick, because many losses last a moment. The next ones leave the server alone.
@@ -230,6 +273,7 @@ final class ServerTerminalView: TerminalView {
     /// Stops coming back. The work stays on the server.
     func rest() {
         attempt += 1
+        unwatch()
         expected = true
         end("Se perdió la conexión. Tu trabajo sigue en el servidor.")
     }
@@ -253,12 +297,14 @@ final class ServerTerminalView: TerminalView {
 
     func reopen() {
         attempt += 1
+        unwatch()
         end(nil)
         connect()
     }
 
     func close() {
         attempt += 1
+        unwatch()
         end(nil)
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
@@ -359,6 +405,8 @@ extension TerminalSession: TerminalViewDelegate {
     @Published var active: TerminalSession.ID?
     /// Whether the terminals are on the screen instead of the vault.
     @Published var showing = false
+    /// The ones whose command ended and the person has not seen yet.
+    @Published private(set) var finished: [TerminalSession] = []
     private var rest = UIBackgroundTaskIdentifier.invalid
 
     var current: TerminalSession? { all.first { $0.id == active } }
@@ -371,13 +419,27 @@ extension TerminalSession: TerminalViewDelegate {
         let taken = Set(all.filter { $0.server.id == server.id }.map(\.number))
         let number = (1...(taken.count + 1)).first { !taken.contains($0) } ?? 1
         let session = TerminalSession(server: server, settings: settings, number: number)
+        session.finished = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.seen(session)
+            self.finished.append(session)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            UIAccessibility.post(notification: .announcement, argument: "Terminó el comando en \(self.title(session))")
+        }
         all.append(session)
-        active = session.id
-        showing = true
+        show(session)
         session.connect()
     }
 
+    func show(_ session: TerminalSession) {
+        active = session.id
+        showing = true
+    }
+
+    func seen(_ session: TerminalSession) { finished.removeAll { $0 === session } }
+
     func close(_ session: TerminalSession) {
+        seen(session)
         guard let index = all.firstIndex(where: { $0.id == session.id }) else { return }
         session.close()
         all.remove(at: index)

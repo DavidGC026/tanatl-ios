@@ -99,6 +99,30 @@ final class DesktopTests: XCTestCase {
         }
     }
 
+    /// The one that Tanatl shares on a computer arrives by a program and not by a port. It has no password.
+    @MainActor func testDesktopSharedByTanatl() async throws {
+        let (lab, _) = try Lab.open()
+        let desktop = RemoteDesktop(server: lab.server, password: "") { _ in XCTFail("No hay contraseña que guardar") }
+        desktop.view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        desktop.connect()
+        try await wait("los escritorios") { desktop.state != .searching }
+        guard case .several(let ports) = desktop.state else { return XCTFail("Deben aparecer los dos: \(desktop.state)") }
+        XCTAssertEqual(ports.first, RemoteDesktop.shared)
+        XCTAssertTrue(ports.contains(5903))
+        desktop.choose(RemoteDesktop.shared)
+        try await wait("el escritorio") { desktop.state == .open(name: "Escritorio de prueba") }
+        XCTAssertEqual(desktop.port, RemoteDesktop.shared)
+        try await wait("la imagen") { desktop.view.picture.color(1279, 719) ?? 0 != 0 }
+        desktop.close()
+
+        let connection = try await SshConnection.open(lab.server)
+        defer { connection.close() }
+        let nobody = try await connection.program("tanatl --otra-cosa", mark: "@@tanatl:vnc", greeting: 12)
+        XCTAssertNil(nobody)
+        let missing = try await connection.program("no-existe-este-programa", mark: "@@tanatl:vnc", greeting: 12)
+        XCTAssertNil(missing)
+    }
+
     /// Against scripts/escritorio.py, which sends every kind of picture and saves what should be seen.
     @MainActor func testDesktopInsideSsh() async throws {
         let (lab, folder) = try Lab.open()

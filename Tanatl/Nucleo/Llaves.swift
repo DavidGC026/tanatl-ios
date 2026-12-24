@@ -144,7 +144,12 @@ enum SshKey {
 
     /// A new Ed25519 key. The vault encrypts it, so it has no passphrase of its own.
     static func create(name: String) throws -> VaultKey {
-        let key = Curve25519.Signing.PrivateKey()
+        let text = SshKey.text(Curve25519.Signing.PrivateKey())
+        return VaultKey(name: name, publicLine: try read(text, phrase: "").publicLine, text: text, phrase: "")
+    }
+
+    /// The same format as ssh-keygen, without a passphrase.
+    static func text(_ key: Curve25519.Signing.PrivateKey) -> String {
         let open = Array(key.publicKey.rawRepresentation)
         func field(_ bytes: [UInt8]) -> [UInt8] { number(UInt32(bytes.count)) + bytes }
         func number(_ value: UInt32) -> [UInt8] { withUnsafeBytes(of: value.bigEndian) { Array($0) } }
@@ -156,8 +161,7 @@ enum SshKey {
         let blob = magic + none + none + field([]) + number(1) + field(type + field(open)) + field(secret)
         let encoded = Array(Data(blob).base64EncodedString())
         let lines = stride(from: 0, to: encoded.count, by: 70).map { String(encoded[$0..<min($0 + 70, encoded.count)]) }
-        let text = header + "\n" + lines.joined(separator: "\n") + "\n" + footer + "\n"
-        return VaultKey(name: name, publicLine: try read(text, phrase: "").publicLine, text: text, phrase: "")
+        return header + "\n" + lines.joined(separator: "\n") + "\n" + footer + "\n"
     }
 
     /// Reads the tagged fields of a PEM file.

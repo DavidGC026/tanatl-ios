@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Uses the app as a person would, against the real server of scripts/laboratorio.sh.
@@ -312,6 +313,66 @@ final class RecorridoTests: XCTestCase {
         app.launch()
         _ = find(app.staticTexts["Bóveda SSH"], 30)
         _ = find(server())
+    }
+
+    /// The code of a computer, up to its terminal and its desktop. See scripts/tanatl-pc.sh.
+    func testPcConCodigo() throws {
+        _ = try prepare()
+        UIPasteboard.general.string = try String(contentsOf: folder.appendingPathComponent("codigo.txt"), encoding: .utf8)
+        tap("Agregar")
+        tap("Conectar una PC")
+        shot("32-conectar-una-pc")
+        tap("Pegar el código")
+        // iOS asks before an app reads what another one copied.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Allow Paste', 'Permitir pegar'}")).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        let number = find(app.staticTexts["numero"], 20)
+        let known = expectation(for: NSPredicate(format: "label MATCHES '([0-9] ){5}[0-9]'"), evaluatedWith: number)
+        XCTAssertEqual(XCTWaiter.wait(for: [known], timeout: 25), .completed, number.exists ? number.label : "")
+        shot("33-numero")
+        _ = find(app.staticTexts["PC de prueba está conectada"], 25)
+        shot("34-conectada")
+        tap("Abrir terminal")
+        connected()
+        XCTAssertTrue(app.images["Sesión persistente"].exists)
+
+        terminal.typeText("sleep 16\n")
+        tap("Más opciones")
+        shot("35-pedir-aviso")
+        tap("Avisarme cuando termine")
+        _ = find(app.images["Avisará al terminar"])
+        tap("Volver sin cerrar la sesión")
+        _ = find(app.staticTexts["Terminó el comando"], 35)
+        shot("36-aviso")
+        tap("Ver")
+        connected()
+        XCTAssertFalse(app.staticTexts["Terminó el comando"].exists)
+        tap("Volver sin cerrar la sesión")
+
+        tap("Opciones de PC de prueba")
+        tap("Ver escritorio")
+        find(server("label BEGINSWITH 'Compartido con Tanatl para PC'")).tap()
+        connected()
+        // The explanation of the gestures appears only once.
+        if app.alerts.firstMatch.waitForExistence(timeout: 4) { app.alerts.buttons["Entendido"].tap() }
+        shot("37-escritorio-de-la-pc")
+        tap("Volver")
+
+        // Nothing of this computer stays for the other tests.
+        find(server("label BEGINSWITH 'Volver a las terminales'")).tap()
+        tap("Más opciones")
+        tap("Cerrar esta sesión")
+        app.alerts.buttons["Cerrar terminal"].tap()
+        tap("Opciones de PC de prueba")
+        tap("Eliminar")
+        app.alerts.buttons["Eliminar"].tap()
+        tap("Llaves")
+        tap("Opciones de Llave de PC de prueba")
+        tap("Eliminar llave")
+        app.alerts.buttons["Eliminar"].tap()
+        tap("Servidores")
+        _ = find(server())
+        XCTAssertFalse(server("label BEGINSWITH 'PC de prueba'").exists)
     }
 
     func testRespaldo() throws {

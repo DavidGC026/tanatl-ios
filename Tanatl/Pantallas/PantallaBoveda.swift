@@ -20,11 +20,12 @@ struct BackupFile: Identifiable {
 }
 
 enum VaultSheet: Identifiable {
-    case server(Server?), settings(Server), newKey, importKey(text: String, name: String), renameKey(VaultKey), snippet(Snippet?)
+    case link, server(Server?), settings(Server), newKey, importKey(text: String, name: String), renameKey(VaultKey), snippet(Snippet?)
     case install(VaultKey), authorize(Server?, String), backup, restore(data: Data, name: String), sync, about
 
     var id: String {
         switch self {
+        case .link: return "link"
         case .server: return "server"
         case .settings: return "settings"
         case .newKey: return "newKey"
@@ -49,6 +50,8 @@ struct VaultScreen: View {
     @Binding var received: BackupFile?
     @SceneStorage("section") private var section = VaultSection.servers
     @State private var sheet: VaultSheet?
+    /// What opens another screen waits until the sheet is gone.
+    @State private var next: (() -> Void)?
     @State private var ask: Ask?
     @State private var note: String?
     @State private var busy: String?
@@ -81,7 +84,7 @@ struct VaultScreen: View {
         .background(Dvg.base.ignoresSafeArea())
         .overlay(alignment: .bottom) { toast }
         .overlay { if let busy { Working(text: busy) } }
-        .sheet(item: $sheet) { form($0).presentationBackground(Dvg.rail) }
+        .sheet(item: $sheet, onDismiss: goOn) { form($0).presentationBackground(Dvg.rail) }
         .asking($ask)
         .fileImporter(isPresented: $importing, allowedContentTypes: kind == .backup ? [.tanatlVault, .data] : [.data, .text, .item]) { result in
             if case .success(let url) = result { take(url, kind) }
@@ -95,13 +98,11 @@ struct VaultScreen: View {
             Image("Marca").resizable().scaledToFit().frame(width: 38, height: 38).accessibilityHidden(true)
             Text("Bóveda SSH").font(.title2.bold()).foregroundStyle(Dvg.ivory).padding(.leading, 8)
             Spacer()
-            if section != .prints {
-                if section == .keys {
-                    Menu { keyChoices } label: {
-                        Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Dvg.gold).frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Agregar")
-                } else { IconButton(icon: "plus", name: "Agregar", tint: Dvg.gold) { add() } }
+            switch section {
+            case .servers: adding { serverChoices }
+            case .keys: adding { keyChoices }
+            case .snippets: IconButton(icon: "plus", name: "Agregar", tint: Dvg.gold) { sheet = .snippet(nil) }
+            case .prints: EmptyView()
             }
             Menu {
                 if vault.sync == nil {
@@ -127,6 +128,13 @@ struct VaultScreen: View {
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.top, 4)
+    }
+
+    private func adding<Choices: View>(@ViewBuilder _ choices: () -> Choices) -> some View {
+        Menu(content: choices) {
+            Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Dvg.gold).frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Agregar")
     }
 
     /// The four of them always fit, so none stays hidden outside of the screen.
@@ -161,11 +169,19 @@ struct VaultScreen: View {
 
     // MARK: Servers
 
+    @ViewBuilder private var serverChoices: some View {
+        Button { sheet = .link } label: { Label("Conectar una PC", systemImage: "qrcode.viewfinder") }
+        Button { sheet = .server(nil) } label: { Label("Escribir los datos de un servidor", systemImage: "server.rack") }
+    }
+
     @ViewBuilder private var servers: some View {
         if !terminals.all.isEmpty { OpenTerminals() }
         if vault.content.servers.isEmpty {
-            empty("Agrega un servidor SSH para abrir su terminal, o restaura el respaldo que guardaste en Tanatl para Android.")
-            primary("Agregar servidor") { sheet = .server(nil) }
+            empty("Conecta una PC que tenga Tanatl, agrega un servidor SSH con sus datos o restaura el respaldo que guardaste en Tanatl para Android.")
+            Button { sheet = .link } label: { Label("Conectar una PC", systemImage: "qrcode.viewfinder") }
+                .buttonStyle(PillStyle()).frame(maxWidth: .infinity).padding(.top, 12)
+            Button { sheet = .server(nil) } label: { Label("Agregar servidor", systemImage: "plus") }
+                .buttonStyle(PillStyle(fill: Dvg.card)).frame(maxWidth: .infinity)
             Button { choose(.backup) } label: { Label("Restaurar respaldo", systemImage: "square.and.arrow.down") }
                 .buttonStyle(PillStyle(tint: Dvg.soft, fill: Dvg.card)).frame(maxWidth: .infinity)
         }
@@ -389,12 +405,9 @@ struct VaultScreen: View {
 
     // MARK: Shared
 
-    private func add() {
-        switch section {
-        case .servers: sheet = .server(nil)
-        case .snippets: sheet = .snippet(nil)
-        case .keys, .prints: break
-        }
+    private func goOn() {
+        next?()
+        next = nil
     }
 
     private func change(_ done: String, _ edit: (inout VaultContent) throws -> Void) {
@@ -430,6 +443,7 @@ struct VaultScreen: View {
 
     @ViewBuilder private func form(_ sheet: VaultSheet) -> some View {
         switch sheet {
+        case .link: LinkScreen { server, screen in next = { screen == .terminal ? open(server) : watch(server) } }
         case .server(let server): ServerForm(original: server, done: say)
         case .settings(let server): SettingsForm(server: server, done: say)
         case .newKey: NewKeyForm(done: say)

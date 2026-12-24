@@ -2,13 +2,15 @@
 
 Tus servidores SSH en el iPhone, dentro de una bóveda que se abre con Face ID. Es la versión para iPhone de [Tanatl para Android y TV](https://github.com/DavidGC026/tanatl-android) y lee los mismos respaldos.
 
-**0.1.0** · Requiere iOS 17 o posterior.
+**0.2.0** · Requiere iOS 17 o posterior.
 
 ## Qué hace
 
+- **Conectar una PC** que tenga Tanatl con solo leer un código. No hay que copiar llaves ni escribir direcciones.
 - **Servidores** con contraseña o llave, grupos y un comando que se escribe al conectar.
 - **Terminal** con pestañas, teclas Esc, Tab, Ctrl, Alt y flechas, y colores y programas de pantalla completa.
 - **Sesión persistente.** Tu trabajo sigue en el servidor aunque se corte la conexión, y Tanatl vuelve a él por su cuenta.
+- **Aviso al terminar.** Pides que te avise cuando acabe el comando que dejaste corriendo.
 - **Escritorio.** Ves y manejas la pantalla del equipo por VNC, dentro de la conexión SSH y sin abrir puertos.
 - **Llaves** Ed25519 creadas en el iPhone o importadas, con instalación en el servidor desde la app. También puedes pegar la llave pública de otra computadora y autorizarla en un servidor.
 - **Comandos** guardados, que se escriben o se ejecutan al tocarlos.
@@ -27,6 +29,16 @@ El IPA no lleva firma. Se instala con [SideStore](https://sidestore.io) o AltSto
 3. Con una cuenta gratuita puedes tener tres apps instaladas y hay que renovarlas cada siete días. Renueva antes de que venzan.
 
 Instala las versiones nuevas sobre la anterior y con el mismo Apple ID. Si borras Tanatl o cambias de Apple ID, la bóveda no se puede recuperar sin un respaldo.
+
+## Conectar una PC
+
+Necesita Tanatl para PC 0.13 o posterior.
+
+1. En la PC abre **Centro de control → Conectar celular** y muestra el código.
+2. En el iPhone toca **+ → Conectar una PC** y apunta la cámara. También puedes copiar el código en la PC y pegarlo.
+3. Compara el número de seis dígitos en las dos pantallas y acepta en la PC.
+
+El iPhone crea una llave propia para esa PC, comprueba su huella y activa la sesión persistente. El código vence en cinco minutos y sirve una sola vez. Desde la PC puedes quitarle el acceso cuando quieras.
 
 ## Traer tus servidores de Android
 
@@ -62,9 +74,11 @@ Se activa en cada servidor, en **⋯ → Ajustes de la terminal**. Necesita `tmu
 
 La sesión se pierde si el servidor se reinicia.
 
+**Aviso al terminar.** Con un comando corriendo, abre **⋯ → Avisarme cuando termine**. El servidor espera y Tanatl te avisa en cualquier pantalla de la app. iOS corta la conexión cuando sales, así que en ese caso el aviso aparece al volver. Si entraste a otro equipo con `ssh` o abriste otra shell dentro de la terminal, avisa cuando salgas de ella.
+
 ## Ver el escritorio
 
-Abre **⋯ → Ver escritorio** en un servidor. El equipo debe tener un servidor VNC activo entre los puertos 5900 y 5910; si no hay ninguno, Tanatl te avisa.
+Abre **⋯ → Ver escritorio** en un servidor. Con Tanatl para PC basta activar **Conectar celular → Compartir el escritorio**; no usa puertos ni contraseña aparte. En los demás equipos debe haber un servidor VNC entre los puertos 5900 y 5910; si no hay ninguno, Tanatl te avisa.
 
 - **Linux.** TigerVNC, o `wayvnc` en escritorios Wayland como Hyprland o Sway. Déjalo escuchando solo en `127.0.0.1`: la imagen viaja cifrada por SSH.
 - **Mac.** En **Ajustes → General → Compartir → Compartir pantalla**, activa que los visores VNC entren con una contraseña.

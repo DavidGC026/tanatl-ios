@@ -14,6 +14,11 @@ mkdir -p "$lab/llaves" "$lab/salida"
 chmod 1777 "$lab/salida"
 
 sudo sysadminctl -addUser "$usuario" -password "$clave" -shell /bin/zsh 2>/dev/null
+# macOS solo deja entrar por SSH a los miembros de este grupo, si existe.
+if dscl . -read /Groups/com.apple.access_ssh >/dev/null 2>&1; then
+  echo "El grupo com.apple.access_ssh limita el acceso. Se agrega el usuario de prueba."
+  sudo dseditgroup -o edit -a "$usuario" -t user com.apple.access_ssh
+fi
 sudo createhomedir -c -u "$usuario" >/dev/null
 for tipo in ecdsa ed25519; do ssh-keygen -q -t "$tipo" -N '' -C laboratorio -f "$lab/host_$tipo"; done
 
@@ -49,4 +54,14 @@ cat > "$lab/datos.json" <<FIN
 { "puerto": 2222, "usuario": "$usuario", "clave": "$clave", "frase": "$frase", "ecdsa": "$(huella ecdsa)", "ed25519": "$(huella ed25519)" }
 FIN
 ssh-keyscan -T 5 -p 2222 127.0.0.1 2>/dev/null | wc -l | awk '{ exit !($1 >= 2) }'
+
+# Primero entra el ssh de la Mac. Si él no puede, el problema es del laboratorio y no de Tanatl.
+printf '#!/bin/bash\nprintf "%%s\\n" "$TANATL_CLAVE"\n' > "$lab/responder.sh"
+chmod 700 "$lab/responder.sh"
+if ! TANATL_CLAVE="$clave" SSH_ASKPASS="$lab/responder.sh" SSH_ASKPASS_REQUIRE=force ssh -F none -p 2222 \
+  -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o PreferredAuthentications=password \
+  -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 "$usuario@127.0.0.1" 'echo "ssh entró como $(id -un)"' < /dev/null; then
+  sudo tail -40 "$lab/sshd.log"
+  exit 1
+fi
 echo "Servidor de prueba listo."

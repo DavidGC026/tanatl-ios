@@ -172,7 +172,40 @@ final class RecorridoTests: XCTestCase {
         fill("Contraseña del respaldo", password, secret: true)
         fill("Repite la contraseña", password, secret: true)
         tap("Guardar")
+
+        // The screens of Files belong to iOS and use the language of the simulator.
+        tapFront("label IN {'Save', 'Guardar', 'Export', 'Exportar'}", shot: "11-guardar-respaldo")
+        _ = find(app.staticTexts["Respaldo guardado"], 20)
+
+        tap("Opciones de Servidor de prueba")
+        tap("Eliminar")
+        app.alerts.buttons["Eliminar"].tap()
+        _ = find(app.staticTexts["Servidor eliminado"])
+        tap("Más opciones")
+        tap("Restaurar respaldo")
+        tapFront("label BEGINSWITH 'Tanatl-boveda'", in: app.cells, shot: "12-elegir-respaldo")
+        fill("Contraseña del respaldo", "no es la contraseña", secret: true)
+        tap("Restaurar")
+        XCTAssertTrue(find(app.descendants(matching: .any)["error"].firstMatch, 20).label.contains("La contraseña no es correcta"))
+        app.secureTextFields["Contraseña del respaldo"].tap()
+        app.secureTextFields["Contraseña del respaldo"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + password)
+        shot("13-restaurar")
+        tap("Restaurar")
+        _ = find(app.staticTexts["Agregado: 1 servidor, 0 llaves y 0 comandos"], 20)
+        find(app.buttons.matching(NSPredicate(format: "label CONTAINS '·  Llave'")).firstMatch).tap()
+        connected()
+    }
+
+    /// The form behind the screens of Files has buttons with the same names, but they cannot be touched.
+    private func tapFront(_ format: String, in query: XCUIElementQuery? = nil, shot name: String, line: UInt = #line) {
+        let found = (query ?? app.buttons).matching(NSPredicate(format: format))
         RunLoop.current.run(until: Date().addingTimeInterval(4))
-        shot("11-guardar-respaldo")
+        shot(name)
+        let end = Date().addingTimeInterval(20)
+        while Date() < end {
+            if let item = found.allElementsBoundByIndex.last(where: \.isHittable) { return item.tap() }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTFail("Falta \(format)", line: line)
     }
 }

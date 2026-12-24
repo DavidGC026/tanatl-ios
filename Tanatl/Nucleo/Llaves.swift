@@ -14,6 +14,7 @@ enum SshKey {
     private static let magic = Array("openssh-key-v1\0".utf8)
     private static let header = "-----BEGIN OPENSSH PRIVATE KEY-----"
     private static let footer = "-----END OPENSSH PRIVATE KEY-----"
+    private static let oldHeader = "-----BEGIN EC PRIVATE KEY-----"
     private static let rsa = Problem("Las llaves RSA todavía no funcionan en el iPhone. Crea una Ed25519 en Llaves e instálala en el servidor.")
 
     static func looksPrivate(_ text: String) -> Bool { text.contains("-----BEGIN") && text.contains("PRIVATE KEY-----") }
@@ -34,6 +35,7 @@ enum SshKey {
         if text.contains("ENCRYPTED") {
             throw Problem("La llave usa otro cifrado. Conviértela en tu computadora con «ssh-keygen -p -f tu_llave» y vuelve a elegirla.")
         }
+        if text.contains(oldHeader) { return Parsed(key: try sec1(text)) }
         if let key = try? P256.Signing.PrivateKey(pemRepresentation: text) { return Parsed(key: .init(p256Key: key)) }
         if let key = try? P384.Signing.PrivateKey(pemRepresentation: text) { return Parsed(key: .init(p384Key: key)) }
         if let key = try? P521.Signing.PrivateKey(pemRepresentation: text) { return Parsed(key: .init(p521Key: key)) }
@@ -76,21 +78,55 @@ enum SshKey {
             return NIOSSHPrivateKey(ed25519Key: key)
         case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
             guard inner.bytes() != nil, inner.bytes() != nil, let number = inner.bytes() else { throw broken }
-            func scalar(_ size: Int) throws -> [UInt8] {
-                let value = Array(number.drop { $0 == 0 })
-                guard value.count <= size else { throw broken }
-                return [UInt8](repeating: 0, count: size - value.count) + value
-            }
             do {
                 switch type {
-                case "ecdsa-sha2-nistp256": return .init(p256Key: try .init(rawRepresentation: try scalar(32)))
-                case "ecdsa-sha2-nistp384": return .init(p384Key: try .init(rawRepresentation: try scalar(48)))
-                default: return .init(p521Key: try .init(rawRepresentation: try scalar(66)))
+                case "ecdsa-sha2-nistp256": return .init(p256Key: try .init(rawRepresentation: padded(number, 32)))
+                case "ecdsa-sha2-nistp384": return .init(p384Key: try .init(rawRepresentation: padded(number, 48)))
+                default: return .init(p521Key: try .init(rawRepresentation: padded(number, 66)))
                 }
             } catch { throw broken }
         case "ssh-rsa": throw rsa
         default: throw Problem("Usa una llave Ed25519 o ECDSA. Las llaves DSA y de seguridad física no se admiten.")
         }
+    }
+
+    /// The number of an ECDSA key with the size of its curve. A wrong size fails when the key is created.
+    private static func padded(_ number: [UInt8], _ size: Int) -> [UInt8] {
+        let value = Array(number.drop { $0 == 0 })
+        return [UInt8](repeating: 0, count: max(0, size - value.count)) + value
+    }
+
+    /// The older ECDSA format, from «ssh-keygen -m PEM» and OpenSSL. CryptoKit does not read every variant.
+    private static func sec1(_ text: String) throws -> NIOSSHPrivateKey {
+        let broken = Problem("No se pudo leer la llave. Conviértela en tu computadora con «ssh-keygen -p -f tu_llave» y vuelve a elegirla.")
+        guard let start = text.range(of: oldHeader),
+              let end = text.range(of: "-----END EC PRIVATE KEY-----", range: start.upperBound..<text.endIndex),
+              let data = Data(base64Encoded: String(text[start.upperBound..<end.lowerBound]), options: .ignoreUnknownCharacters) else { throw broken }
+        var file = Der(Array(data))
+        guard let body = file.value(0x30) else { throw broken }
+        var fields = Der(body)
+        guard fields.value(0x02) == [1], let number = fields.value(0x04) else { throw broken }
+        _ = fields.value(0xA0)
+        guard var last = fields.value(0xA1).map({ Der($0) }), let point = last.value(0x03) else { throw broken }
+        // The public point gives the size, and also shows whether the curve is the expected one.
+        func check(_ known: Data) throws { guard point == [0] + known else { throw broken } }
+        do {
+            switch point.count {
+            case 66:
+                let key = try P256.Signing.PrivateKey(rawRepresentation: padded(number, 32))
+                try check(key.publicKey.x963Representation)
+                return .init(p256Key: key)
+            case 98:
+                let key = try P384.Signing.PrivateKey(rawRepresentation: padded(number, 48))
+                try check(key.publicKey.x963Representation)
+                return .init(p384Key: key)
+            case 134:
+                let key = try P521.Signing.PrivateKey(rawRepresentation: padded(number, 66))
+                try check(key.publicKey.x963Representation)
+                return .init(p521Key: key)
+            default: throw broken
+            }
+        } catch { throw broken }
     }
 
     private static func decrypt(_ data: [UInt8], key: [UInt8], iv: [UInt8], counter: Bool) -> [UInt8]? {
@@ -122,6 +158,28 @@ enum SshKey {
         let lines = stride(from: 0, to: encoded.count, by: 70).map { String(encoded[$0..<min($0 + 70, encoded.count)]) }
         let text = header + "\n" + lines.joined(separator: "\n") + "\n" + footer + "\n"
         return VaultKey(name: name, publicLine: try read(text, phrase: "").publicLine, text: text, phrase: "")
+    }
+
+    /// Reads the tagged fields of a PEM file.
+    private struct Der {
+        private let data: [UInt8]
+        private var place = 0
+        init(_ data: [UInt8]) { self.data = data }
+
+        /// Returns nil and stays in place when the next field has another tag.
+        mutating func value(_ tag: UInt8) -> [UInt8]? {
+            guard data.count - place >= 2, data[place] == tag else { return nil }
+            var size = Int(data[place + 1]), start = place + 2
+            if size > 0x7F {
+                let count = size & 0x7F
+                guard (1...2).contains(count), data.count - start >= count else { return nil }
+                size = data[start..<start + count].reduce(0) { $0 << 8 | Int($1) }
+                start += count
+            }
+            guard size <= data.count - start else { return nil }
+            place = start + size
+            return Array(data[start..<place])
+        }
     }
 
     /// Reads the length-prefixed fields of SSH.

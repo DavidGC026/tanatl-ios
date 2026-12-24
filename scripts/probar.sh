@@ -20,14 +20,18 @@ while sleep 2; do en notifyutil -p com.apple.BiometricKit_Sim.pearl.match || tru
 rostro=$!
 trap 'kill $rostro 2>/dev/null || true' EXIT
 
+# «if» conserva el resultado de xcodebuild. Con «|| true», PIPESTATUS sería siempre 0 y una falla parecería un éxito.
 estado=0
-TEST_RUNNER_TANATL_LAB=/tmp/tanatl-lab xcodebuild test \
+if TEST_RUNNER_TANATL_LAB=/tmp/tanatl-lab xcodebuild test \
   -project Tanatl.xcodeproj -scheme Tanatl -destination "id=$simulador" -only-testing:"$grupo" \
   -clonedSourcePackagesDirPath "$paquetes" -disableAutomaticPackageResolution -skipPackagePluginValidation \
   -derivedDataPath "$resultados/compilacion" -resultBundlePath "$resultados/pruebas.xcresult" \
   -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
   COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$resultados/registro.txt" |
-  grep -E "error:|warning: .*tanatl|Test (Case|Suite).*(passed|failed|skipped)|Executed|\*\* TEST|XCTAssert|^\s+t = .*(Tap|Type)" || true
-estado=${PIPESTATUS[0]}
+  { grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|\*\* TEST" || true; }
+then :; else estado=1; fi
+grep -q "\*\* TEST SUCCEEDED \*\*" "$resultados/registro.txt" || estado=1
+# Sin el servidor de prueba, las pruebas de SSH se omiten. Aquí eso también es una falla.
+if grep -qE "Test Case.* skipped" "$resultados/registro.txt"; then echo "Se omitieron pruebas." >&2; estado=1; fi
 xcrun xcresulttool export attachments --path "$resultados/pruebas.xcresult" --output-path "$resultados/capturas" >/dev/null || true
 exit "$estado"

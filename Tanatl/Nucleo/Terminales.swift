@@ -46,7 +46,7 @@ final class ServerTerminalView: TerminalView {
         view.terminalDelegate = self
         view.pasting = { [weak self] in self?.paste() }
         for (name, reset) in [(Notification.Name.terminalViewControlModifierReset, \TerminalSession.ctrl),
-                              (.terminalViewMetaModifierReset, \TerminalSession.alt)] {
+                              (Notification.Name.terminalViewMetaModifierReset, \TerminalSession.alt)] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if let self, self[keyPath: reset] { self[keyPath: reset] = false } }
             })
@@ -78,7 +78,7 @@ final class ServerTerminalView: TerminalView {
                 // The view may have changed size while the connection was opening.
                 if size != (terminal.cols, terminal.rows) { shell.resize(columns: terminal.cols, rows: terminal.rows) }
                 state = .open
-                if !startup.isEmpty { type(startup) ; send("\r") }
+                if !startup.isEmpty { enter(startup + "\n") }
             } catch {
                 if mine == attempt { end(SshConnection.message(error)) }
             }
@@ -111,13 +111,13 @@ final class ServerTerminalView: TerminalView {
     func send(_ text: String) { view.send(txt: text) }
 
     /// The server reads it like typed text, so it also works with programs such as tmux.
-    private func type(_ text: String) { send(text.replacingOccurrences(of: "\n", with: "\r")) }
+    private func enter(_ text: String) { send(text.replacingOccurrences(of: "\n", with: "\r")) }
 
     /// Programs that support it receive the text as one paste, so several lines do not run by accident.
     func insert(_ text: String) {
         guard state == .open else { return }
         let clean = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{1b}", with: "")
-        if view.getTerminal().bracketedPasteMode { send("\u{1b}[200~" + clean + "\u{1b}[201~") } else { type(clean) }
+        if view.getTerminal().bracketedPasteMode { send("\u{1b}[200~" + clean + "\u{1b}[201~") } else { enter(clean) }
     }
 
     func run(_ snippet: Snippet) {

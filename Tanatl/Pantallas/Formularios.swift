@@ -469,8 +469,9 @@ struct BackupForm: View {
 
     private func save() {
         error = nil
-        guard first.utf16.count >= VaultBackup.minPassword else { return error = "Usa al menos \(VaultBackup.minPassword) caracteres." }
-        guard first == second else { return error = "Las contraseñas no coinciden." }
+        if first.utf16.count < VaultBackup.minPassword { error = "Usa al menos \(VaultBackup.minPassword) caracteres." }
+        else if first != second { error = "Las contraseñas no coinciden." }
+        guard error == nil else { return }
         let content = vault.content, password = first
         working = "Cifrando…"
         Task {
@@ -510,9 +511,10 @@ struct RestoreForm: View {
                 try vault.change { $0 = $0.merged(found) }
                 let now = vault.content
                 func count(_ number: Int, _ one: String, _ many: String) -> String { number == 1 ? "1 \(one)" : "\(number) \(many)" }
-                done("Agregado: " + count(now.servers.count - before.servers.count, "servidor", "servidores") + ", " +
-                     count(now.keys.count - before.keys.count, "llave", "llaves") + " y " +
-                     count(now.snippets.count - before.snippets.count, "comando", "comandos"))
+                let servers = count(now.servers.count - before.servers.count, "servidor", "servidores")
+                let keys = count(now.keys.count - before.keys.count, "llave", "llaves")
+                let snippets = count(now.snippets.count - before.snippets.count, "comando", "comandos")
+                done("Agregado: \(servers), \(keys) y \(snippets)")
                 dismiss()
             } catch { self.error = SshConnection.message(error) }
         }
